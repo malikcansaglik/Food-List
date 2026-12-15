@@ -1,0 +1,16 @@
+node_modules/
+.local/
+.wrangler/
+.seed.json
+wrangler.live.json
+.env*
+.dev.vars*
+cloud/public-worker.mjs
+*.sqlite*
+*.db
+*.log
+*.pem
+*.key
+*.pfx
+*.env
+*.zip

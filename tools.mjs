@@ -1,0 +1,76 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+process.chdir(fileURLToPath(new URL(".", import.meta.url)));
+const accountId =
+  process.env.CLOUDFLARE_ACCOUNT_ID ||
+  (existsSync(".local/account-id")
+    ? readFileSync(".local/account-id", "utf8").trim()
+    : "");
+const [action] = process.argv.slice(2);
+const run = (args, read = false) =>
+  execFileSync(process.execPath, args, {
+    stdio: read ? ["ignore", "pipe", "inherit"] : "inherit",
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      WRANGLER_SEND_METRICS: "false",
+      WRANGLER_LOG_PATH: ".local/wrangler.log",
+      CLOUDFLARE_ACCOUNT_ID: accountId,
+    },
+  });
+const cf = (args, read = false) =>
+  run(["node_modules/wrangler/bin/wrangler.js", ...args], read);
+function build() {
+  run(["cloud/public.cjs"]);
+  run(["cloud/public-test.mjs"]);
+}
+function deploy() {
+  if (!/^[a-f0-9]{32}$/i.test(accountId))
+    throw Error("CLOUDFLARE_ACCOUNT_ID eksik.");
+  build();
+  const dbName = "yemek-listem";
+  const databases = JSON.parse(cf(["d1", "list", "--json"], true));
+  const matches = databases.filter((db) => db.name === dbName && db.uuid);
+  if (matches.length !== 1)
+    throw Error("Mevcut yemek-listem D1 bağlantısı bulunamadı. Yayın durdu.");
+  const config = {
+    name: "yemek-listem",
+    account_id: accountId,
+    main: "cloud/public-worker.mjs",
+    compatibility_date: "2025-12-01",
+    workers_dev: true,
+    keep_vars: true,
+    d1_databases: [
+      { binding: "DB", database_name: dbName, database_id: matches[0].uuid },
+    ],
+  };
+  writeFileSync("wrangler.live.json", JSON.stringify(config, null, 2));
+  cf(["deploy", "--config", "wrangler.live.json"]);
+}
+switch (action) {
+  case "dev":
+    run(["cloud/public.cjs"]);
+    await import("./preview.mjs");
+    break;
+  case "test":
+    build();
+    break;
+  case "login":
+    cf([
+      "login",
+      "--use-keyring",
+      "--scopes",
+      "account:read",
+      "user:read",
+      "workers_scripts:write",
+      "d1:write",
+    ]);
+    break;
+  case "deploy":
+    if (process.argv[3] === "Yayımla") deploy();
+    else console.log("Yayın iptal edildi.");
+    break;
+  default:
+    throw Error("Bilinmeyen komut");
+}
