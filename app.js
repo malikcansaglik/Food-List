@@ -118,7 +118,18 @@ const field = (n, t, v = "", type = "text", extra = "") =>
 
 const form = (fn, content, label = "Kaydet") =>
   `<form onsubmit="event.preventDefault();${fn}(Object.fromEntries(new FormData(this)))">${content}<p id="err" class="danger"></p><button class="primary">${label}</button></form>`;
+function stopRecipeVideo() {
+  const video = box.querySelector("video");
+  if (!video) return;
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  video.remove();
+}
+box.addEventListener("close", stopRecipeVideo);
+
 function modal(html) {
+  stopRecipeVideo();
   box.innerHTML =
     btn("×", "box.close()", "close") +
     html +
@@ -827,6 +838,42 @@ function card(recipe) {
   </article>`;
 }
 
+function recipeVideo(id) {
+  if (id !== 12) return "";
+  return `<section class="recipe-film">
+    <button type="button" class="film-launch" onclick="playRamen(this)">
+      <img src="/media/ramen.jpg" alt="" width="84" height="76">
+      <span><strong>Tarifi izle</strong><small>3D animasyon · 30 sn · Türkçe</small></span>
+      <svg aria-hidden="true" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#ffe6bf"/><path d="M16 12L28 20L16 28Z" fill="#64212c"/></svg>
+    </button>
+  </section>`;
+}
+
+function playRamen(button) {
+  const video = document.createElement("video");
+  video.controls = true;
+  video.playsInline = true;
+  video.setAttribute(
+    "aria-label",
+    "Tavuklu ve Sebzeli Ramen · Türkçe sesli tarif",
+  );
+  video.src = "/media/ramen.mp4";
+  video.addEventListener(
+    "error",
+    () => {
+      if (!video.isConnected) return;
+      video.replaceWith(button);
+      note("Video açılamadı. Tekrar deneyebilirsin.");
+    },
+    { once: true },
+  );
+  button.replaceWith(video);
+  video.play().catch(() => {
+    /* Native controls remain available. */
+  });
+  video.scrollIntoView({ block: "nearest" });
+}
+
 function show(id) {
   const recipe = find(id);
   if (!recipe) return note("Tarif bulunamadı.");
@@ -847,6 +894,7 @@ function show(id) {
         ${btn("Düzenle", `edit(${id})`)}
         ${btn("Sil", `deleteRecipe(${id})`, "danger")}
       </div>
+      ${recipeVideo(id)}
       <h3>Malzemeler</h3>${ingredients.join("")}
       <h3>Yapılışı</h3>
       <ol>${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>

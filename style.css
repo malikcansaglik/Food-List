@@ -1023,3 +1023,59 @@ article .cardmeta {
     margin-top: 0;
   }
 }
+
+.recipe-film {
+  margin: 18px 0;
+}
+.film-launch,
+.film-launch:hover {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px 8px 8px;
+  border: 0;
+  border-radius: 18px;
+  text-align: left;
+  background: linear-gradient(110deg, #331922, #672634);
+  color: #fff3dc;
+}
+.film-launch img {
+  width: 25%;
+  max-width: 92px;
+  height: auto;
+  margin: 0;
+  border-radius: 12px;
+}
+.film-launch strong {
+  display: block;
+  font:
+    bold 20px Georgia,
+    serif;
+}
+.film-launch small {
+  display: block;
+  margin-top: 6px;
+  color: #fbd5ac;
+  font:
+    13px/1.35 "Segoe UI",
+    sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.film-launch svg {
+  width: 36px;
+  flex: none;
+  margin-left: auto;
+}
+.film-launch:hover svg {
+  transform: scale(1.06);
+}
+.recipe-film video {
+  display: block;
+  width: min(100%, 35vh, 360px);
+  aspect-ratio: 9/16;
+  margin: auto;
+  border-radius: 16px;
+  background: #23101a;
+}

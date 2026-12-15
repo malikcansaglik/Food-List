@@ -40,6 +40,7 @@ function deploy() {
     main: "cloud/public-worker.mjs",
     compatibility_date: "2025-12-01",
     workers_dev: true,
+    assets: { directory: "./assets" },
     keep_vars: true,
     d1_databases: [
       { binding: "DB", database_name: dbName, database_id: matches[0].uuid },

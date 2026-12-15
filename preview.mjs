@@ -38,6 +38,8 @@ const DB = {
 const host = "127.0.0.1:4388";
 const origin = "http://" + host;
 const files = {
+  "/media/ramen.jpg": ["assets/media/ramen.jpg", "image/jpeg"],
+  "/media/ramen.mp4": ["assets/media/ramen.mp4", "video/mp4"],
   "/": ["index.html", "text/html"],
   "/style.css": ["style.css", "text/css"],
   "/app.js": ["app.js", "text/javascript"],
@@ -52,7 +54,9 @@ createServer(async (req, res) => {
     if (req.method === "GET" && Object.hasOwn(files, path)) {
       const [file, type] = files[path];
       res.writeHead(200, {
-        "Content-Type": type + "; charset=utf-8",
+        "Content-Type": type.startsWith("text/")
+          ? type + "; charset=utf-8"
+          : type,
         "Cache-Control": "no-store",
       });
       return res.end(readFileSync(file));
