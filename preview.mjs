@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
-import worker from "./cloud/public-worker.mjs";
+import { localDatabase } from "./cloud/local-db.mjs";
+import worker, { maxBytes, pagePath, backfillAuthors } from "./cloud/public-worker.mjs";
 mkdirSync(".local", { recursive: true });
 const db = new DatabaseSync(".local/preview.sqlite");
 if (
@@ -22,19 +23,18 @@ if (
   }
   db.exec("COMMIT");
 }
-const DB = {
-  prepare(sql) {
-    const statement = db.prepare(sql);
-    function bind(...args) {
-      return {
-        bind,
-        first: () => statement.get(...args),
-        all: () => ({ results: statement.all(...args) }),
-      };
-    }
-    return bind();
-  },
-};
+const DB = localDatabase(db);
+if (!db.prepare("PRAGMA table_info(kitchen)").all().some((col) => col.name === "author_id")) {
+  db.exec("BEGIN");
+  try {
+    db.exec(readFileSync("cloud/001-authors.sql", "utf8"));
+    await backfillAuthors(DB);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
 const host = "127.0.0.1:4388";
 const origin = "http://" + host;
 const files = {
@@ -50,7 +50,7 @@ createServer(async (req, res) => {
       res.writeHead(403).end();
       return;
     }
-    const path = new URL(req.url, origin).pathname;
+    const path = pagePath(new URL(req.url, origin).pathname);
     if (req.method === "GET" && Object.hasOwn(files, path)) {
       const [file, type] = files[path];
       res.writeHead(200, {
@@ -68,7 +68,7 @@ createServer(async (req, res) => {
     let size = 0;
     const chunks = [];
     for await (const chunk of req) {
-      if ((size += chunk.length) > 1800000) {
+      if ((size += chunk.length) > maxBytes) {
         res.writeHead(413).end();
         return;
       }

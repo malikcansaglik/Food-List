@@ -214,6 +214,9 @@ dialog::backdrop {
   font-size: 20px;
   padding: 4px 12px;
 }
+label[hidden] {
+  display: none;
+}
 label {
   display: block;
   margin: 14px 0 5px;

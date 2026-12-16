@@ -34,6 +34,12 @@ function deploy() {
   const matches = databases.filter((db) => db.name === dbName && db.uuid);
   if (matches.length !== 1)
     throw Error("Mevcut yemek-listem D1 bağlantısı bulunamadı. Yayın durdu.");
+  const check = "SELECT count(*) AS missing FROM kitchen k LEFT JOIN authors a ON k.author_id = a.id WHERE a.id IS NULL";
+  const [verification] = JSON.parse(cf([
+    "d1", "execute", dbName, "--remote", "--json", "--command", check,
+  ], true));
+  if (verification?.results?.[0]?.missing !== 0)
+    throw Error("Tarif sahibi geçişi eksik. Yayın durdu.");
   const config = {
     name: "yemek-listem",
     account_id: accountId,

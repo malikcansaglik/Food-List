@@ -55,6 +55,33 @@ function applyResponse(result) {
   } else throw Error("Beklenmeyen yanıt. Sayfayı yenile.");
 }
 
+async function requestRecipes(action, payload) {
+  const response = await fetch("/", {
+    method: "POST",
+    headers: { "X-Listem": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ a: action, delta: true, ...payload }),
+  });
+  const result = await response.json();
+  if (!response.ok || result.error)
+    throw Error(result.error || "İşlem tamamlanamadı.");
+  return result;
+}
+
+function refreshFavorite(id, detail) {
+  const favorite = find(id).fav;
+  if (page === "Favoriler") cards();
+  const star = $("star-" + id);
+  if (star) {
+    star.setAttribute("aria-pressed", String(favorite));
+    star.textContent = favorite ? "★" : "☆";
+  }
+  if (detail && box.open && $("detail-" + detail)) {
+    const toggle = $("detailFavorite");
+    toggle.textContent = favorite ? "★ Favoride" : "☆ Favori";
+    toggle.setAttribute("aria-pressed", String(favorite));
+  }
+}
+
 async function sync(action = "state", payload = {}, next = page, detail = 0) {
   if (syncing) return note("Önceki işlem sürüyor. Birazdan tekrar dene.");
   const originalDialog = box.firstElementChild;
@@ -62,30 +89,12 @@ async function sync(action = "state", payload = {}, next = page, detail = 0) {
   const submit = box.querySelector("form button.primary");
   if (submit) submit.disabled = true;
   try {
-    const response = await fetch("/", {
-      method: "POST",
-      headers: { "X-Listem": "1", "Content-Type": "application/json" },
-      body: JSON.stringify({ a: action, delta: true, ...payload }),
-    });
-    const result = await response.json();
-    if (!response.ok || result.error)
-      throw Error(result.error || "İşlem tamamlanamadı.");
+    const result = await requestRecipes(action, payload);
     applyResponse(result);
-    if (action === "react") {
-      if (page === "Favoriler") cards();
-      else {
-        const star = $("star-" + payload.id);
-        if (star) {
-          const favorite = find(payload.id).fav;
-          star.setAttribute("aria-pressed", String(favorite));
-          star.textContent = favorite ? "★" : "☆";
-        }
-      }
-      if (detail && box.open && $("detail-" + detail)) {
-        const toggle = $("detailFavorite");
-        toggle.textContent = find(detail).fav ? "★ Favoride" : "☆ Favori";
-        toggle.setAttribute("aria-pressed", String(find(detail).fav));
-      }
+    if (action === "react") return refreshFavorite(payload.id, detail);
+    if (action === "delete" && activeAuthor &&
+        !recipes.some((r) => r.authorSlug === activeAuthor)) {
+      renderRoute();
       return;
     }
     if (box.open && originalDialog !== box.firstElementChild) {
@@ -222,39 +231,52 @@ paint();
 
 const authorKey = (name) =>
   lower(name.normalize("NFC").trim().replace(/\s+/g, " "));
-const authorLink = (recipe) =>
-  "#/tarif-sahibi/" + encodeURIComponent(authorKey(ownerName(recipe)));
+const authorLink = (recipe) => "/tarif-sahibi/" + recipe.authorSlug;
 let activeAuthor = "";
+
 function renderRoute() {
-  const prefix = "#/tarif-sahibi/";
   box.close();
-  activeAuthor = "";
-  if (location.hash.startsWith(prefix)) {
+  const legacy = location.hash.startsWith("#/");
+  const path = (legacy ? location.hash.slice(1) : location.pathname).replace(/\/$/, "");
+  const prefix = "/tarif-sahibi/";
+  let author;
+  if (path.startsWith(prefix)) {
     try {
-      activeAuthor = authorKey(
-        decodeURIComponent(location.hash.slice(prefix.length)),
-      );
-    } catch {}
+      const key = decodeURIComponent(path.slice(prefix.length));
+      author = recipes.find((r) => legacy
+        ? authorKey(ownerName(r)) === authorKey(key)
+        : r.authorSlug === key);
+    } catch {
+      // Invalid percent encoding is handled like a missing author.
+    }
   }
-  const author =
-    activeAuthor &&
-    recipes.find((recipe) => authorKey(ownerName(recipe)) === activeAuthor);
-  const view = activeAuthor
-    ? "Yazar"
-    : location.hash === "#/favoriler"
-      ? "Favoriler"
-      : "Tariflerim";
-  const label = author ? ownerName(author) : "Tarif sahibi bulunamadı";
-  document.title =
-    (activeAuthor ? label + " · " : "") + "Malikcan Sağlık Food List";
-  renderPage(view, label);
+  activeAuthor = author?.authorSlug || "";
+  const favorite = path === "/favoriler";
+  const target = author ? authorLink(author) : favorite ? "/favoriler" : "/";
+  if (legacy || location.pathname !== target)
+    history.replaceState(null, "", target);
+  const label = author ? ownerName(author) : "";
+  document.title = (label ? label + " · " : "") + "Malikcan Sağlık Food List";
+  renderPage(author ? "Yazar" : favorite ? "Favoriler" : "Tariflerim", label);
+  if (!author && path.startsWith(prefix))
+    note("Bu tarif sahibine ait tarif bulunamadı. Tariflerim sayfasına döndün.");
 }
-function go(view) {
-  const target = view === "Favoriler" ? "#/favoriler" : "";
-  if (location.hash !== target)
-    history.pushState(null, "", target || location.pathname);
+
+function navigate(target) {
+  if (location.pathname !== target) history.pushState(null, "", target);
   renderRoute();
 }
+
+function go(view) {
+  navigate(view === "Favoriler" ? "/favoriler" : "/");
+}
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a.byline, a.brand");
+  if (!link || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  navigate(link.pathname);
+});
 window.addEventListener("popstate", renderRoute);
 
 function renderPage(n, label) {
@@ -262,7 +284,7 @@ function renderPage(n, label) {
   cat = query = "";
   window.scrollTo(0, 0);
   $("nav").innerHTML =
-    '<a href="./" class="brand"><img alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjEwIDcgMjk0IDI5NCIgd2lkdGg9IjI5NCIgaGVpZ2h0PSIyOTQiPgo8cmVjdCB4PSIxMCIgeT0iNyIgd2lkdGg9IjI5NCIgaGVpZ2h0PSIyOTQiIHJ4PSI2MCIgZmlsbD0iI2Y3ZWVlOSIvPgo8ZyBmaWxsPSIjNWIyMDI0Ij4KPHBhdGggZD0iTTk2IDc3LjUgMTI2IDQ3QzE0NiAyNyAxNzYgMjYgMTk3IDQ3TDI3MSAxMjFRMzAyIDE1NiAyNzEgMTkxTDE5NyAyNjVDMTc2IDI4NiAxNDYgMjg2IDEyNiAyNjVMNTIgMTkxQzMyIDE3MSAzMiAxNDEgNTIgMTIxTDgxIDkyIDY0IDc3IDI5IDQyUTI0IDM3IDMwIDMyTDM2IDI2IDQyIDI1IDMyIDM2UTMwIDM4IDMzIDQxTDY4IDc2IDgyIDg4IDk2IDEwMlE5OSAxMDYgMTAyIDEwNUwxMDcgMTEwQzgzIDEzOSA4NiAxODEgMTEzIDIwNkE3MCA3MCAwIDEgMCAxMTcgMTAxTDExMSA5NSAxMTIgOTJaIi8+CjxwYXRoIGQ9Ik00NSAzNlE0OCAzNCA1MSAzN0w1MyA0MFE1NSA0MyA1MSA0Nkw0NyA0NyA1MCA0MloiLz4KPHBhdGggZD0iTTEyNyAxMDJBNjQgNjQgMCAxIDEgMTg4IDIxM0E2MiA2MiAwIDAgMCAxMjcgMTAyWiIvPgo8L2c+PC9zdmc+DQo="><span>Malikcan Sağlık <em>Food List</em></span></a>' +
+    '<a href="/" class="brand"><img alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjEwIDcgMjk0IDI5NCIgd2lkdGg9IjI5NCIgaGVpZ2h0PSIyOTQiPgo8cmVjdCB4PSIxMCIgeT0iNyIgd2lkdGg9IjI5NCIgaGVpZ2h0PSIyOTQiIHJ4PSI2MCIgZmlsbD0iI2Y3ZWVlOSIvPgo8ZyBmaWxsPSIjNWIyMDI0Ij4KPHBhdGggZD0iTTk2IDc3LjUgMTI2IDQ3QzE0NiAyNyAxNzYgMjYgMTk3IDQ3TDI3MSAxMjFRMzAyIDE1NiAyNzEgMTkxTDE5NyAyNjVDMTc2IDI4NiAxNDYgMjg2IDEyNiAyNjVMNTIgMTkxQzMyIDE3MSAzMiAxNDEgNTIgMTIxTDgxIDkyIDY0IDc3IDI5IDQyUTI0IDM3IDMwIDMyTDM2IDI2IDQyIDI1IDMyIDM2UTMwIDM4IDMzIDQxTDY4IDc2IDgyIDg4IDk2IDEwMlE5OSAxMDYgMTAyIDEwNUwxMDcgMTEwQzgzIDEzOSA4NiAxODEgMTEzIDIwNkE3MCA3MCAwIDEgMCAxMTcgMTAxTDExMSA5NSAxMTIgOTJaIi8+CjxwYXRoIGQ9Ik00NSAzNlE0OCAzNCA1MSAzN0w1MyA0MFE1NSA0MyA1MSA0Nkw0NyA0NyA1MCA0MloiLz4KPHBhdGggZD0iTTEyNyAxMDJBNjQgNjQgMCAxIDEgMTg4IDIxM0E2MiA2MiAwIDAgMCAxMjcgMTAyWiIvPgo8L2c+PC9zdmc+DQo="><span>Malikcan Sağlık <em>Food List</em></span></a>' +
     ["Tariflerim", "Favoriler"]
       .map((x) => btn(x, "go('" + x + "')", page === x ? "active" : "plain"))
       .join("") +
@@ -784,22 +806,22 @@ function ownerName(recipe) {
   return recipe.author?.trim() || "Malikcan Sağlık";
 }
 function byline(recipe) {
-  return `<a class="byline" href="${esc(authorLink(recipe))}" onclick="box.close()"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2" stroke-linecap="round"/></svg><span>Tarif sahibi <strong>${esc(ownerName(recipe))}</strong></span></a>`;
+  return `<a class="byline" href="${esc(authorLink(recipe))}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2" stroke-linecap="round"/></svg><span>Tarif sahibi <strong>${esc(ownerName(recipe))}</strong></span></a>`;
 }
 
 function cards() {
-  let list = recipes.filter((r) =>
-    activeAuthor
-      ? authorKey(ownerName(r)) === activeAuthor
-      : page !== "Favoriler" || r.fav,
-  );
-  let cats = [
-    "",
-    ...new Set([
-      ...(page === "Tariflerim" ? categories : []),
-      ...list.map((r) => r.cat),
-    ]),
-  ];
+  const available = new Set(page === "Tariflerim" ? categories : []);
+  const list = [];
+  const term = query.trim();
+  for (const recipe of recipes) {
+    if (activeAuthor) {
+      if (recipe.authorSlug !== activeAuthor) continue;
+    } else if (page === "Favoriler" && !recipe.fav) continue;
+    // Keep categories visible even when a search has no matches.
+    available.add(recipe.cat);
+    if (!term || searchable(recipe).includes(term)) list.push(recipe);
+  }
+  const cats = ["", ...available];
   if (!cats.includes(cat)) cat = "";
   const filters = $("filters");
   const filterKey = JSON.stringify([cats, cat]);
@@ -807,12 +829,10 @@ function cards() {
     filters.innerHTML = cats.map(filterChip).join("");
     filters.dataset.signature = filterKey;
   }
-  list = list.filter(
-    (r) => (!cat || r.cat === cat) && searchable(r).includes(query.trim()),
-  );
-  $("count").textContent = list.length;
+  const visible = cat ? list.filter((recipe) => recipe.cat === cat) : list;
+  $("count").textContent = visible.length;
   $("cards").innerHTML =
-    list.map(card).join("") ||
+    visible.map(card).join("") ||
     `<div class="panel">${cat && !query && page === "Tariflerim" ? "Bu kategoride henüz tarif yok. " + btn("+ Tarif ekle", "edit()", "primary") : "Aradığınız tarif bulunamadı."}</div>`;
 }
 function pic(x) {
@@ -961,6 +981,26 @@ function readPhoto(input) {
   reader.readAsDataURL(file);
 }
 
+function updateAuthorChoices() {
+  const input = box.querySelector("[name=author]");
+  const choices = $("authorChoice");
+  const key = authorKey(input.value);
+  const matches = new Map();
+  for (const recipe of recipes) {
+    if (authorKey(ownerName(recipe)) === key)
+      matches.set(recipe.authorSlug, recipe.title);
+  }
+  choices.replaceChildren();
+  choices.parentElement.hidden = !matches.size;
+  if (!matches.size) return;
+  for (const [slug, title] of matches)
+    choices.add(new Option(title + " · " + slug, slug));
+  choices.add(new Option("Aynı isimde farklı bir kişi", "+"));
+  const preferred = find(editing)?.authorSlug || activeAuthor;
+  if (matches.has(preferred)) choices.value = preferred;
+  else if (matches.size > 1) choices.selectedIndex = -1;
+}
+
 let editing;
 function edit(id = 0) {
   editing = id;
@@ -978,11 +1018,13 @@ function edit(id = 0) {
             "Tarif sahibi",
             id ? ownerName(r) : "",
             "text",
-            'required maxlength="80" autocomplete="name" placeholder="Adınız ve soyadınız"',
+            'required maxlength="80" list="authorNames" oninput="updateAuthorChoices()" placeholder="Adınız ve soyadınız"',
           ) +
+          `<datalist id="authorNames">${[...new Set(recipes.map(ownerName))].map(name => `<option value="${esc(name)}"></option>`).join("")}</datalist><label hidden>Tarif sahibi · örnek tarif<select id="authorChoice" name="authorChoice"></select></label>` +
           `<div class="row">${field("cat", "Kategori", r.cat || cat, "text", 'required list="cats"')}${field("serv", "Porsiyon", r.serv, "number", 'min="1"')}</div><datalist id="cats">${[...new Set([...categories, ...recipes.map((x) => x.cat), "Kahvaltı", "Ara öğün", "Tatlı", "Ana yemek"])].map((x) => `<option>${esc(x)}</option>`).join("")}</datalist>${upload()}<h3>Malzemeler</h3><div id="items">${(r.ing || [[]]).map((x) => row(x)).join("")}</div>${btn("+ Malzeme", `$('items').insertAdjacentHTML('beforeend',row())`)}<label>Hazırlanış · her adım ayrı satırda<textarea required name="steps">${esc(r.steps?.join("\n"))}</textarea></label>`,
       ),
   );
+  updateAuthorChoices();
 }
 function saveRecipe(d) {
   if (box.querySelector("input[type=file]").disabled)
@@ -991,6 +1033,8 @@ function saveRecipe(d) {
   if (!ingredients.length) return note("En az bir malzeme ekle.");
   d.author = d.author.trim();
   if (!d.author) return note("Tarif sahibinin adını yaz.");
+  if ($("authorChoice").options.length && !d.authorChoice)
+    return note("Aynı isimde birden fazla kişi var. Tarif sahibini seç.");
   delete d.file;
   sync(
     "save",

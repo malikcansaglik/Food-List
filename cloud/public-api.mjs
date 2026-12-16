@@ -8,11 +8,10 @@ const headers = {
 };
 const json = (value, status = 200) => Response.json(value, { headers, status });
 const error = (message, status) => json({ error: message }, status);
-const maxBytes = 1800000;
-const encoder = new TextEncoder();
+export const maxBytes = 1_800_000;
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 
-function serializeRecipe(data) {
+function normalizeRecipe(data) {
   if (!text(data?.author) || data.author.trim().length > 80) return null;
   if (!text(data?.title) || !text(data.cat)) return null;
   const { ing, steps, photo = "", author, serv = "" } = data;
@@ -38,7 +37,7 @@ function serializeRecipe(data) {
   )
     return null;
   if (!Array.isArray(steps) || !steps.length || !steps.every(text)) return null;
-  return JSON.stringify({
+  return {
     title: data.title.trim(),
     cat: data.cat.trim(),
     author: author.trim(),
@@ -46,19 +45,75 @@ function serializeRecipe(data) {
     photo,
     ing,
     steps,
-  });
+  };
+}
+
+const cleanName = (name) => name.normalize("NFC").trim().replace(/\s+/g, " ");
+const nameKey = (name) => cleanName(name).toLocaleLowerCase("tr-TR");
+
+function slugFor(key) {
+  return key.normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i")
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "kisi";
+}
+
+async function resolveAuthor(db, name, choice) {
+  const key = nameKey(name);
+  if (choice && choice !== "+") {
+    const existing = await db.prepare("SELECT * FROM authors WHERE slug = ?")
+      .bind(choice).first();
+    return existing && nameKey(existing.name) === key ? existing : null;
+  }
+  const base = slugFor(key);
+  const suffix = crypto.randomUUID().slice(0, 8);
+  // A null key keeps explicitly separate people with the same name distinct.
+  return db.prepare(`
+    INSERT INTO authors(name, name_key, slug)
+    VALUES (?, ?, CASE WHEN EXISTS(SELECT 1 FROM authors WHERE slug = ?)
+      THEN ? ELSE ? END)
+    ON CONFLICT(name_key) DO UPDATE SET name_key = excluded.name_key
+    RETURNING id, name, slug
+  `).bind(cleanName(name), choice === "+" ? null : key, base, base + "-" + suffix, base).first();
+}
+
+export async function backfillAuthors(db) {
+  const { results } = await db.prepare(
+    "SELECT id, json_extract(data, '$.author') AS name FROM kitchen WHERE author_id IS NULL ORDER BY id"
+  ).all();
+  for (const row of results) {
+    const name = text(row.name) ? row.name : "Malikcan Sağlık";
+    const author = await resolveAuthor(db, name);
+    await db.prepare("UPDATE kitchen SET author_id = ? WHERE id = ? AND author_id IS NULL RETURNING id")
+      .bind(author.id, row.id).first();
+  }
+}
+
+export function pagePath(path) {
+  return /^\/(?:favoriler|tarif-sahibi\/[^/]+)\/?$/.test(path) ? "/" : path;
 }
 
 function recipeFromRow(row) {
   const { desc, ...recipe } = JSON.parse(row.data);
-  return { ...recipe, id: row.id, fav: Boolean(row.fav) };
+  return { ...recipe, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav) };
 }
 
 async function listRecipes(db) {
   const { results } = await db
-    .prepare("SELECT id,data,fav FROM kitchen ORDER BY id DESC")
+    .prepare(`SELECT k.id, k.data, k.fav, a.name, a.slug
+      FROM kitchen k JOIN authors a ON a.id = k.author_id ORDER BY k.id DESC`)
     .all();
   return json({ recipes: results.map(recipeFromRow), user: { id: 1 } });
+}
+
+async function saveRecipe(db, id, recipe, author) {
+  recipe.author = author.name;
+  const data = JSON.stringify(recipe);
+  const statement = id
+    ? db.prepare("UPDATE kitchen SET data = ?, author_id = ? WHERE id = ? RETURNING id, fav")
+        .bind(data, author.id, id)
+    : db.prepare("INSERT INTO kitchen (data, author_id) VALUES (?, ?) RETURNING id, fav")
+        .bind(data, author.id);
+  const row = await statement.first();
+  if (row) return { recipe: { ...recipe, authorSlug: author.slug, id: row.id, fav: Boolean(row.fav) } };
 }
 
 async function handleRecipe(db, { a, id = 0, data, delta }) {
@@ -68,27 +123,22 @@ async function handleRecipe(db, { a, id = 0, data, delta }) {
   let change;
   switch (a) {
     case "save": {
-      const serialized = serializeRecipe(data);
-      if (!serialized)
+      const recipe = normalizeRecipe(data);
+      if (!recipe)
         return error(
           "Tarif adını, kategoriyi, malzemeleri, adımları ve fotoğrafı kontrol et.",
           400,
         );
-      const row = await (
-        id
-          ? db
-              .prepare("UPDATE kitchen SET data=? WHERE id=? RETURNING id,fav")
-              .bind(serialized, id)
-          : db
-              .prepare("INSERT INTO kitchen(data) VALUES(?) RETURNING id,fav")
-              .bind(serialized)
-      ).first();
-      if (row) change = { recipe: recipeFromRow({ ...row, data: serialized }) };
+      if (data.authorChoice != null && typeof data.authorChoice !== "string")
+        return error("Tarif sahibi seçimi geçersiz.", 400);
+      const author = await resolveAuthor(db, recipe.author, data.authorChoice);
+      if (!author) return error("Tarif sahibini tekrar seç.", 400);
+      change = await saveRecipe(db, id, recipe, author);
       break;
     }
     case "react": {
       const row = await db
-        .prepare("UPDATE kitchen SET fav=1-fav WHERE id=? RETURNING fav")
+        .prepare("UPDATE kitchen SET fav = 1 - fav WHERE id = ? RETURNING fav")
         .bind(id)
         .first();
       if (row) change = { id, fav: Boolean(row.fav) };
@@ -96,7 +146,7 @@ async function handleRecipe(db, { a, id = 0, data, delta }) {
     }
     case "delete": {
       const row = await db
-        .prepare("DELETE FROM kitchen WHERE id=? RETURNING id")
+        .prepare("DELETE FROM kitchen WHERE id = ? RETURNING id")
         .bind(id)
         .first();
       if (row) change = { deleted: id };
@@ -113,8 +163,9 @@ async function handleRecipe(db, { a, id = 0, data, delta }) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method === "GET" && Object.hasOwn(files, url.pathname)) {
-      const [type, body, etag] = files[url.pathname];
+    const path = pagePath(url.pathname);
+    if (request.method === "GET" && Object.hasOwn(files, path)) {
+      const [type, body, etag] = files[path];
       const assetHeaders = {
         ...headers,
         "Content-Type": type + "; charset=utf-8",
@@ -139,9 +190,9 @@ export default {
       return tooLarge();
     let input;
     try {
-      const body = await request.text();
-      if (encoder.encode(body).length > maxBytes) return tooLarge();
-      input = JSON.parse(body);
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength > maxBytes) return tooLarge();
+      input = JSON.parse(new TextDecoder().decode(bytes));
       if (!input || typeof input.a !== "string") throw Error();
     } catch {
       return error("İstek okunamadı.", 400);
