@@ -1055,7 +1055,7 @@ button:disabled {
 }
 
 /* Account and recovery */
-dialog:has(.profilePanel, #trashLoading, .settings) {
+dialog:has(.profilePanel, #trashLoading, .settings, .passwordPanel) {
   width: min(440px, 94%);
 }
 dialog .close {
@@ -1229,3 +1229,6 @@ dialog h2[tabindex="-1"]:focus { outline: none; }
   .recipeSheet h2 { margin-right: 0; }
   .directions li { padding-left: 40px; font-size: 15px; }
 }
+
+.passwordPanel .primary { width: 100%; }
+.profilePanel [role="status"] { padding: 12px; background: var(--soft); border-radius: 12px; }

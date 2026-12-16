@@ -26,6 +26,16 @@ function ownRecipes() { go("Tariflerim"); }
 function registerDialog() { accountDialog("register"); }
 function logout() { submitAccount({ a: "logout" }); }
 
+async function passwordProof(password, salt) {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password),
+    "PBKDF2", false, ["deriveBits"]);
+  const bytes = await crypto.subtle.deriveBits({
+    name: "PBKDF2", hash: "SHA-256", salt: encoder.encode(salt), iterations: 600000,
+  }, key, 256);
+  return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
+}
+
 async function submitAccount(input) {
   if (syncing) return;
   if (input.username && !/^[a-z0-9._-]{3,32}$/i.test(input.username.trim()))
@@ -39,15 +49,9 @@ async function submitAccount(input) {
     if (a === "register" || a === "login") {
       const salt = a === "register" ? crypto.randomUUID()
         : (await requestRecipes("loginSalt", { username: data.username })).salt;
-      const encoder = new TextEncoder();
-      const key = await crypto.subtle.importKey("raw", encoder.encode(data.password),
-        "PBKDF2", false, ["deriveBits"]);
-      const bytes = await crypto.subtle.deriveBits({
-        name: "PBKDF2", hash: "SHA-256", salt: encoder.encode(salt), iterations: 600000,
-      }, key, 256);
+      data.proof = await passwordProof(data.password, salt);
       delete data.password;
       data.salt = salt;
-      data.proof = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
     }
     await requestRecipes(a, data);
     updates?.postMessage("account");
@@ -81,6 +85,7 @@ function profilePanel() {
     </div>
     <div class="profileMenu">
       ${menuRow("Görünüm ayarları", "appearance(true)", "M12 3a9 9 0 1 0 0 18c3 0 3-2 2-4s0-3 2-3h2c5 0 3-11-6-11ZM8 9h.1M12 7h.1M16 9h.1M7 13h.1")}
+      ${menuRow("Şifre değiştir", "passwordDialog()", "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3")}
       ${menuRow("Çöp kutusu", "openTrash()", "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7")}
     </div>
     <button class="plain signOut" type="button" onclick="logout()">Çıkış yap</button>
@@ -89,4 +94,58 @@ function profilePanel() {
 
 function accountBack() {
   return '<button type="button" class="plain accountBack" onclick="accountDialog()">‹ Hesabım</button>';
+}
+
+function passwordDialog() {
+  const options = 'required minlength="12" maxlength="128" autocomplete="new-password"';
+  modal(`<section class="passwordPanel">${accountBack()}
+    <h2>Şifre değiştir</h2>
+    <p class="muted">@${esc(viewer.username)} · Diğer cihazlardaki oturumların kapatılacak.</p>
+    ${form("savePassword",
+      `<input type="hidden" autocomplete="username" value="${esc(viewer.username)}">` +
+      field("current", "Mevcut şifre", "", "password", 'required autocomplete="current-password"') +
+      field("next", "Yeni şifre", "", "password", options + ' placeholder="En az 12 karakter"') +
+      field("repeat", "Yeni şifreyi tekrar gir", "", "password", options) +
+      '<label><input type="checkbox" onchange="showPasswords(this)"> Şifreleri göster</label>',
+      "Şifreyi değiştir")}
+  </section>`);
+  box.querySelector("[name=current]").focus();
+}
+
+function showPasswords(toggle) {
+  for (const name of ["current", "next", "repeat"])
+    toggle.form.elements[name].type = toggle.checked ? "text" : "password";
+}
+
+async function savePassword({current, next, repeat}) {
+  if (syncing) return;
+  if (next !== repeat) return note("Yeni şifreler eşleşmiyor.");
+  if (current === next) return note("Yeni şifre mevcut şifreden farklı olmalı.");
+  if (next.trim().length < 12) return note("Yeni şifre en az 12 karakter olmalı.");
+  const panel = box.querySelector(".passwordPanel");
+  const submit = panel.querySelector("button.primary");
+  syncing = true;
+  submit.disabled = true;
+  submit.textContent = "Kaydediliyor…";
+  try {
+    const { salt } = await requestRecipes("loginSalt", { username: viewer.username });
+    const newSalt = crypto.randomUUID();
+    const [proof, newProof] = await Promise.all([
+      passwordProof(current, salt), passwordProof(next, newSalt),
+    ]);
+    if (!panel.isConnected || !box.open) return;
+    await requestRecipes("changePassword", { proof, newSalt, newProof });
+    panel.querySelector("form").reset();
+    if (panel.isConnected && box.open) {
+      profilePanel();
+      box.querySelector(".identity").insertAdjacentHTML("afterend",
+        '<p role="status">Şifren değiştirildi. Diğer oturumların kapatıldı.</p>');
+    } else note("Şifren değiştirildi.");
+  } catch (error) {
+    if (panel.isConnected) note(error.message);
+  } finally {
+    syncing = false;
+    submit.disabled = false;
+    submit.textContent = "Şifreyi değiştir";
+  }
 }

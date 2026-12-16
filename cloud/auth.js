@@ -40,14 +40,14 @@ function sessionResponse(request, token) {
   return response;
 }
 
-async function authenticate(request, env, input) {
+async function authenticate(request, env, input, user) {
   const db = env.DB;
   if (input.a === "logout") {
     const key = await sessionHash(request);
     if (key) await db.prepare("DELETE FROM member_sessions WHERE hash=?").bind(key).run();
     return sessionResponse(request, "");
   }
-  const username = String(input.username || "").trim();
+  const username = String(user?.username || input.username || "").trim();
   if (!/^[a-z0-9._-]{3,32}$/i.test(username)) return error("Kullanıcı adı geçersiz.", 400);
   const bucket = await hash((request.headers.get("CF-Connecting-IP") || "local") + ":" + input.a);
   const limit = await db.prepare(`INSERT INTO auth_limits VALUES (?,1,unixepoch()+600)
@@ -56,6 +56,7 @@ async function authenticate(request, env, input) {
     expires=CASE WHEN expires<=unixepoch() THEN unixepoch()+600 ELSE expires END
     RETURNING attempts`).bind(bucket).first();
   if (limit.attempts > 15) return error("Çok fazla deneme. 10 dakika sonra tekrar dene.", 429);
+  if (input.a === "changePassword") return changePassword(request, db, user, input);
   if (input.a === "loginSalt") {
     const row = await db.prepare("SELECT salt FROM members WHERE username=?").bind(username).first();
     return json({ salt: row?.salt || crypto.randomUUID() });
@@ -63,7 +64,7 @@ async function authenticate(request, env, input) {
   if (typeof input.proof !== "string" || !/^[a-f0-9]{64}$/.test(input.proof) ||
       typeof input.salt !== "string" || !/^[a-f0-9-]{36}$/.test(input.salt))
     return error("Giriş ekranını yenileyip tekrar dene.", 400);
-  let id;
+  let id, verifiedDigest;
   if (input.a === "register") {
     if (!text(input.name) || input.name.length > 80) return error("Adını ve soyadını kontrol et.", 400);
     const name = cleanName(input.name);
@@ -93,12 +94,46 @@ async function authenticate(request, env, input) {
     const digest = await derive(input.proof, "food-v2:" + (account?.salt || crypto.randomUUID()));
     if (!account || !equalSecret(digest, account.digest))
       return error("Kullanıcı adı veya parola hatalı.", 401);
+    verifiedDigest = digest;
     id = account.id;
   }
   const previous = await sessionHash(request);
   if (previous) await db.prepare("DELETE FROM member_sessions WHERE hash=?").bind(previous).run();
   const token = crypto.randomUUID() + crypto.randomUUID();
-  await db.prepare("INSERT INTO member_sessions VALUES(?,?,unixepoch()+604800)")
-    .bind(await hash(token), id).run();
+  const issued = await db.prepare(`INSERT INTO member_sessions
+    SELECT ?,id,unixepoch()+604800 FROM members WHERE id=? AND (? IS NULL OR digest=?)
+    RETURNING member_id`).bind(await hash(token), id, verifiedDigest ?? null, verifiedDigest ?? null).first();
+  if (!issued) return error("Şifre değişti. Tekrar giriş yap.", 401);
+  return sessionResponse(request, token);
+}
+
+async function changePassword(request, db, user, input) {
+  const { proof, newProof, newSalt } = input;
+  if (![proof, newProof].every(p => typeof p === "string" && /^[a-f0-9]{64}$/.test(p)) ||
+      typeof newSalt !== "string" || !/^[a-f0-9-]{36}$/.test(newSalt))
+    return error("Şifre bilgilerini kontrol et.", 400);
+  const member = await db.prepare("SELECT salt,digest FROM members WHERE id=?").bind(user.id).first();
+  if (!member || !equalSecret(await derive(proof, "food-v2:" + member.salt), member.digest))
+    return error("Mevcut şifre yanlış.", 403);
+  if (newSalt === member.salt || newProof === proof) return error("Yeni bir şifre seç.", 400);
+
+  const digest = await derive(newProof, "food-v2:" + newSalt);
+  const token = crypto.randomUUID() + crypto.randomUUID();
+  const next = await hash(token);
+  const previous = await sessionHash(request);
+  // A concurrent logout or password change must invalidate this request.
+  const [issued] = await db.batch([
+    db.prepare(`INSERT INTO member_sessions(hash,member_id,expires)
+      SELECT ?,m.id,unixepoch()+604800 FROM members m JOIN member_sessions s ON s.member_id=m.id
+      WHERE m.id=? AND m.digest=? AND s.hash=? AND s.expires>unixepoch() RETURNING member_id`)
+      .bind(next, user.id, member.digest, previous),
+    db.prepare(`UPDATE members SET salt=?,digest=? WHERE id=?
+      AND EXISTS (SELECT 1 FROM member_sessions WHERE hash=? AND member_id=?)`)
+      .bind(newSalt, digest, user.id, next, user.id),
+    db.prepare(`DELETE FROM member_sessions WHERE member_id=? AND hash<>?
+      AND EXISTS (SELECT 1 FROM member_sessions WHERE hash=? AND member_id=?)`)
+      .bind(user.id, next, next, user.id),
+  ]);
+  if (!issued.results.length) return error("Oturum değişti. Tekrar giriş yap.", 401);
   return sessionResponse(request, token);
 }

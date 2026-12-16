@@ -329,6 +329,24 @@ if (process.argv.includes("--ui")) {
       await page.setViewportSize({ width, height: 800 });
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "overflow " + width);
     }
+    await page.setViewportSize({width: 360, height: 760});
+    await click("Hesabım");
+    await click("Şifre değiştir");
+    const replacement = crypto.randomUUID();
+    await fill("current", password);
+    await fill("next", replacement);
+    await fill("repeat", password);
+    await click("Şifreyi değiştir");
+    assert.match(await page.innerText("#warning"), /eşleşmiyor/);
+    await fill("repeat", replacement);
+    await click("Şifreyi değiştir");
+    await page.getByText("Şifren değiştirildi.", {exact:false}).waitFor();
+    await click("Çıkış yap");
+    await click("Giriş yap");
+    await fill("username", "test_member");
+    await fill("password", replacement);
+    await page.locator("dialog form button.primary").click();
+    await page.getByRole("button", {name:"Hesabım"}).waitFor();
     assert.deepEqual(errors, []);
     console.log("UI PASS");
   } finally {

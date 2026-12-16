@@ -345,6 +345,10 @@ export default {
       if (input.a !== "state" && Object.hasOwn(input, "account") &&
           input.account !== (user?.id ?? null))
         return error("Oturum değişti. Sayfayı yenileyip hesabını kontrol et.", 401);
+      if (input.a === "changePassword") {
+        if (!user || user.id !== input.account) return error("Tekrar giriş yap.", 401);
+        return await authenticate(request, env, input, user);
+      }
       if (input.a === "logout") return await authenticate(request, env, input);
       if (input.a === "preference") {
         if (!user || user.id !== input.account) return error("Oturum değişti. Sayfayı yenile.", 401);

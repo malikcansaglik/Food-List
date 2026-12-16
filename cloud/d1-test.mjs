@@ -115,6 +115,36 @@ try {
   assert.equal((await post({a:"state"})).user.palette, "wine");
   assert.equal((await post({a:"state"})).user.admin,1);
   await post({a:"delete",id:own.id,revision:3});
+  const { pbkdf2Sync } = await import("node:crypto");
+  const proof = (password, salt) => pbkdf2Sync(password, salt, 600000, 32, "sha256").toString("hex");
+  for (const username of [credentials.username, "member1"]) {
+    cookie = "";
+    const login = { a: "login", username, password: credentials.password };
+    await post(login);
+    const otherSession = cookie;
+    cookie = "";
+    await post(login);
+    const before = (await post({a:"state"})).user;
+    const salt = (await post({a:"loginSalt", username})).salt;
+    const password = crypto.randomUUID();
+    const newSalt = crypto.randomUUID();
+    const update = { a: "changePassword", account: before.id, newSalt,
+      proof: proof(login.password, salt), newProof: proof(password, newSalt) };
+    await post({...update, account: before.id+1}, 401);
+    await post({...update, proof: "0".repeat(64)}, 403);
+    const previous = cookie;
+    await post(update);
+    assert.notEqual(cookie, previous);
+    assert.deepEqual((await post({a:"state"})).user, before);
+    for (const expired of [previous, otherSession]) {
+      cookie = expired;
+      assert.equal((await post({a:"state"})).user, null);
+    }
+    await post(update, 401);
+    await post(login, 401);
+    await post({ ...login, password });
+    assert.deepEqual((await post({a:"state"})).user, before);
+  }
   console.log("D1 PASS");
 } finally {
   await runtime.dispose();
