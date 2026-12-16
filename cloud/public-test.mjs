@@ -7,6 +7,7 @@ import worker, { maxBytes, backfillAuthors } from "./public-worker.mjs";
 const db = new DatabaseSync(":memory:");
 db.exec(readFileSync(new URL("./public-schema.sql", import.meta.url), "utf8"));
 db.exec(readFileSync(new URL("./001-authors.sql", import.meta.url), "utf8"));
+db.exec(readFileSync(new URL("./002-author-cleanup.sql", import.meta.url), "utf8"));
 const queries = [];
 const env = { DB: localDatabase(db, (sql) => queries.push(sql)) };
 const origin = "https://example.org";
@@ -98,6 +99,20 @@ const repeat = await saveAs(other.authorSlug);
 assert.equal(repeat.authorSlug, other.authorSlug);
 assert.equal((await send({ a: "save", data: { ...data, authorChoice: "missing" } })).status, 400);
 for (const item of [first, other, repeat]) await send({ a: "delete", id: item.id });
+const authorCount = () => db.prepare("SELECT count(*) AS n FROM authors").get().n;
+assert.equal(authorCount(), 0);
+const shared = await saveAs("");
+const sibling = await saveAs(shared.authorSlug);
+await send({ a: "delete", id: shared.id });
+assert.equal(authorCount(), 1);
+const moved = await send({
+  a: "save", id: sibling.id, data: { ...data, author: "Yeni kişi" },
+});
+assert.equal(moved.status, 200);
+assert.equal(authorCount(), 1);
+assert.equal(db.prepare("SELECT name FROM authors").get().name, "Yeni kişi");
+await send({ a: "delete", id: sibling.id });
+assert.equal(authorCount(), 0);
 const restored = await saveAs("");
 assert.equal(restored.authorSlug, first.authorSlug);
 await send({ a: "delete", id: restored.id });

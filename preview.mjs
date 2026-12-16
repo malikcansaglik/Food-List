@@ -35,6 +35,7 @@ if (!db.prepare("PRAGMA table_info(kitchen)").all().some((col) => col.name === "
     throw error;
   }
 }
+db.exec(readFileSync("cloud/002-author-cleanup.sql", "utf8"));
 const host = "127.0.0.1:4388";
 const origin = "http://" + host;
 const files = {
