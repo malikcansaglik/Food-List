@@ -26,7 +26,7 @@ const send = (body) =>
     }),
     env,
   );
-const credentials = { username: "tester", password: crypto.randomUUID(), name: "Test Admin" };
+const credentials = { username: "tester", salt: crypto.randomUUID(), proof: "a".repeat(64), name: "Test Admin" };
 const signup = await send({ a: "register", ...credentials, setup: env.ADMIN_SETUP_CODE });
 assert.equal(signup.status, 200);
 cookie = signup.headers.get("Set-Cookie").split(";")[0];

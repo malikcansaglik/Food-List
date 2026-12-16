@@ -339,7 +339,7 @@ export default {
       return error("İstek okunamadı.", 400);
     }
     try {
-      if (["login", "register"].includes(input.a))
+      if (["login", "register", "loginSalt"].includes(input.a))
         return await authenticate(request, env, input);
       const user = await currentUser(request, env.DB);
       if (input.a !== "state" && Object.hasOwn(input, "account") &&

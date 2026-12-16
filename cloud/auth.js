@@ -5,7 +5,7 @@ const hash = async value => hex(await crypto.subtle.digest("SHA-256", encoder.en
 async function derive(password, salt) {
   const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
   return hex(await crypto.subtle.deriveBits({
-    name: "PBKDF2", hash: "SHA-256", salt: encoder.encode(salt), iterations: 600000,
+    name: "PBKDF2", hash: "SHA-256", salt: encoder.encode(salt), iterations: 10000,
   }, key, 256));
 }
 
@@ -48,10 +48,7 @@ async function authenticate(request, env, input) {
     return sessionResponse(request, "");
   }
   const username = String(input.username || "").trim();
-  const password = input.password;
-  if (!/^[a-z0-9._-]{3,32}$/i.test(username) || typeof password !== "string" ||
-      password.length < 12 || password.length > 128)
-    return error("Kullanıcı adı 3–32 karakter, parola 12–128 karakter olmalı.", 400);
+  if (!/^[a-z0-9._-]{3,32}$/i.test(username)) return error("Kullanıcı adı geçersiz.", 400);
   const bucket = await hash((request.headers.get("CF-Connecting-IP") || "local") + ":" + input.a);
   const limit = await db.prepare(`INSERT INTO auth_limits VALUES (?,1,unixepoch()+600)
     ON CONFLICT(bucket) DO UPDATE SET
@@ -59,6 +56,13 @@ async function authenticate(request, env, input) {
     expires=CASE WHEN expires<=unixepoch() THEN unixepoch()+600 ELSE expires END
     RETURNING attempts`).bind(bucket).first();
   if (limit.attempts > 15) return error("Çok fazla deneme. 10 dakika sonra tekrar dene.", 429);
+  if (input.a === "loginSalt") {
+    const row = await db.prepare("SELECT salt FROM members WHERE username=?").bind(username).first();
+    return json({ salt: row?.salt || crypto.randomUUID() });
+  }
+  if (typeof input.proof !== "string" || !/^[a-f0-9]{64}$/.test(input.proof) ||
+      typeof input.salt !== "string" || !/^[a-f0-9-]{36}$/.test(input.salt))
+    return error("Giriş ekranını yenileyip tekrar dene.", 400);
   let id;
   if (input.a === "register") {
     if (!text(input.name) || input.name.length > 80) return error("Adını ve soyadını kontrol et.", 400);
@@ -67,8 +71,8 @@ async function authenticate(request, env, input) {
     if (admin && (!env.ADMIN_SETUP_CODE || env.ADMIN_SETUP_CODE.length < 32 ||
         typeof input.setup !== "string" || !equalSecret(input.setup, env.ADMIN_SETUP_CODE)))
       return error("Kurulum kodu geçersiz.", 403);
-    const salt = crypto.randomUUID();
-    const digest = await derive(password, salt);
+    const salt = input.salt;
+    const digest = await derive(input.proof, "food-v2:" + salt);
     const base = slugFor(nameKey(name));
     const slug = base + "-" + crypto.randomUUID().slice(0, 12);
     try {
@@ -86,7 +90,7 @@ async function authenticate(request, env, input) {
     }
   } else {
     const account = await db.prepare("SELECT id,salt,digest FROM members WHERE username=?").bind(username).first();
-    const digest = await derive(password, account?.salt || crypto.randomUUID());
+    const digest = await derive(input.proof, "food-v2:" + (account?.salt || crypto.randomUUID()));
     if (!account || !equalSecret(digest, account.digest))
       return error("Kullanıcı adı veya parola hatalı.", 401);
     id = account.id;

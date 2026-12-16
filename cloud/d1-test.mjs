@@ -13,6 +13,13 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
 
 let cookie = "";
 async function post(payload, status = 200) {
+  if (payload.password) {
+    const salt = payload.a === "register" ? crypto.randomUUID()
+      : (await post({ a: "loginSalt", username: payload.username })).salt;
+    const { pbkdf2Sync } = await import("node:crypto");
+    payload = { ...payload, salt, proof: pbkdf2Sync(payload.password, salt, 600000, 32, "sha256").toString("hex") };
+    delete payload.password;
+  }
   const response = await runtime.dispatchFetch("https://example.org/", {
     method: "POST",
     headers: { Cookie: cookie, Origin: "https://example.org", "X-Listem": "1" },
