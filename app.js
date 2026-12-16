@@ -9,21 +9,37 @@ const $ = (id) => document.getElementById(id),
       .replaceAll('"', "&quot;")
       .replaceAll("'", "&#39;");
 let recipes = [];
-let page = "Tariflerim",
+let page = "Tüm Tarifler",
   cat = "",
   query = "",
   photo = "",
   timer;
 let syncing = false;
+const updates = typeof BroadcastChannel === "function" ? new BroadcastChannel("food-list") : null;
+if (updates) updates.onmessage = ({ data }) => {
+  if (data !== "account" && data !== "recipes") return;
+  const editingForm = box.open && box.querySelector("form");
+  if (data === "account" && !editingForm && !syncing) return location.reload();
+  if (editingForm) {
+    note(data === "account" ? "Hesap değişti. Kaydetmeden önce hesabını kontrol et." :
+      "Başka bir sekmede tarifler değişti. Açık formun korunuyor.");
+  }
+  const prompt = $("refreshList");
+  if (prompt) prompt.hidden = false;
+};
 const recipeIndex = new Map();
 const searchIndex = new WeakMap();
 const find = (id) => recipeIndex.get(id);
 const lower = (value) => String(value).toLocaleLowerCase("tr-TR");
+function searchKey(value) {
+  return lower(value).normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i").trim();
+}
+
 function searchable(recipe) {
   if (!searchIndex.has(recipe)) {
     searchIndex.set(
       recipe,
-      lower(
+      searchKey(
         [
           recipe.title,
           ownerName(recipe),
@@ -38,6 +54,12 @@ function searchable(recipe) {
 
 function applyResponse(result) {
   if (Array.isArray(result.recipes)) {
+    viewer = result.user;
+    if (viewer) {
+      html.dataset.mode = viewer.mode;
+      html.dataset.palette = viewer.palette;
+      paint();
+    }
     recipes = result.recipes;
     recipeIndex.clear();
     for (const recipe of recipes) recipeIndex.set(recipe.id, recipe);
@@ -57,14 +79,18 @@ function applyResponse(result) {
 
 async function requestRecipes(action, payload) {
   const response = await fetch("/", {
+    signal: AbortSignal.timeout(25000),
     method: "POST",
     headers: { "X-Listem": "1", "Content-Type": "application/json" },
-    body: JSON.stringify({ a: action, delta: true, light: true, ...payload }),
+    body: JSON.stringify({ a: action, delta: true, light: true, account: viewer?.id ?? null, ...payload }),
   });
   if (response.status === 413) throw Error("Tarif çok büyük. Daha küçük bir fotoğraf seç.");
   const result = await response.json();
-  if (!response.ok || result.error)
-    throw Error(result.error || "İşlem tamamlanamadı.");
+  if (!response.ok || result.error) {
+    const failure = Error(result.error || "İşlem tamamlanamadı.");
+    failure.status = response.status;
+    throw failure;
+  }
   return result;
 }
 
@@ -85,38 +111,60 @@ function refreshFavorite(id, detail) {
 
 async function sync(action = "state", payload = {}, next = page, detail = 0) {
   if (syncing) return note("Önceki işlem sürüyor. Birazdan tekrar dene.");
-  const startingPage = page;
+  const startingPage = location.pathname;
   const originalDialog = box.firstElementChild;
   syncing = true;
   const submit = box.querySelector("form button.primary");
   if (submit) submit.disabled = true;
   try {
     const result = await requestRecipes(action, payload);
-    if (result.deleted && result.token) {
-      try { rememberDeletion(result); } catch { note("Geri alma anahtarı kaydedilemedi."); }
-    }
-    if (action === "restore") localStorage.removeItem(trashPrefix + payload.id);
     applyResponse(result);
+    if (action !== "state") updates?.postMessage("recipes");
     if (action === "react") return refreshFavorite(payload.id, detail);
-    if (action === "delete" && activeAuthor &&
+    if (["delete", "save"].includes(action) && activeAuthor &&
         !recipes.some((r) => r.authorSlug === activeAuthor)) {
       renderRoute();
       return;
     }
-    if (action !== "state" && (page !== startingPage ||
+    if (action !== "state" && (location.pathname !== startingPage ||
         (box.open && originalDialog !== box.firstElementChild))) {
       cards();
       return;
     }
     box.close();
-    if (action === "state") renderRoute();
-    else if (next !== page || action === "save" || action === "restore") go(next);
-    else cards();
+    if (action === "state") {
+      renderRoute();
+      if (!viewer && location.hash === "#admin-kurulum") registerDialog();
+    }
+    else if (next !== page || action === "restore" || (action === "save" && !payload.id)) go(next);
+    else {
+      cards();
+      if (action === "save" && !$("star-" + result.recipe.id)) go("Tüm Tarifler");
+    }
+    if (action === "restore") note("Tarif geri yüklendi.");
+    if (action === "delete") {
+      try { localStorage.removeItem("prep:" + viewer.id + ":" + payload.id); } catch {}
+      note("Tarif çöp kutusuna taşındı.");
+    }
+    if (action === "save") note("Tarif kaydedildi.");
   } catch (error) {
     if (action === "state")
       root.innerHTML =
         '<div class="panel">Tarifler yüklenemedi. <button onclick="sync()">Tekrar dene</button></div>';
+    if (error.status === 401 && viewer) {
+      note("Oturumun sona erdi veya değişti. Açık form varsa içeriğini koruyup sayfayı yenile.");
+      if (box.open && !$("renew")) {
+        const renew = document.createElement("button");
+        renew.id = "renew";
+        renew.type = "button";
+        renew.textContent = "Sayfayı yenile";
+        renew.onclick = () => location.reload();
+        box.append(renew);
+      }
+      return;
+    }
     note(
+      error.name === "TimeoutError" ? "Yanıt gecikti. Tekrar denemeden önce kaydı kontrol et." :
       error instanceof TypeError || error instanceof SyntaxError
         ? "Bağlantıyı kontrol edip tekrar dene."
         : error.message,
@@ -144,10 +192,27 @@ function stopRecipeVideo() {
 }
 box.addEventListener("close", stopRecipeVideo);
 
+function discardEditor() {
+  if (!box.open || !box.querySelector("form[data-dirty]")) return true;
+  return confirm("Kaydedilmemiş değişiklikler silinecek. Formu kapatmak istiyor musun?");
+}
+function closeDialog() {
+  if (discardEditor()) box.close();
+}
+box.addEventListener("cancel", event => {
+  if (!discardEditor()) event.preventDefault();
+});
+window.addEventListener("beforeunload", event => {
+  if (box.open && box.querySelector("form[data-dirty]")) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+});
+
 function modal(html) {
   stopRecipeVideo();
   box.innerHTML =
-    btn("×", "box.close()", "close") +
+    btn("×", "closeDialog()", "close") +
     html +
     '<div role="alert" id="warning" class="danger"></div>';
   box.querySelector(".close").setAttribute("aria-label", "Kapat");
@@ -157,6 +222,10 @@ function modal(html) {
     box.setAttribute("aria-labelledby", heading.id);
   }
   if (!box.open) box.showModal();
+  if (heading && box.querySelector(".profilePanel, .recipeSheet")) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
   box.scrollTop = 0;
 }
 function note(t) {
@@ -195,11 +264,28 @@ function paint() {
       "</svg>";
   }
 }
+let preferenceQueue = Promise.resolve();
 function chooseTheme(k, v) {
+  if (html.dataset[k] === v) return;
+  applyTheme(k, v);
+  if (!viewer) {
+    try { localStorage.setItem("food-" + k, v); } catch {}
+    return;
+  }
+  const account = viewer;
+  preferenceQueue = preferenceQueue.then(async () => {
+    try {
+      await requestRecipes("preference", { account: account.id, setting: k, value: v });
+      account[k] = v;
+    } catch {
+      if (viewer === account && html.dataset[k] === v) applyTheme(k, account[k]);
+      note("Görünüm kaydedilemedi. Bağlantını ve oturumunu kontrol et.");
+    }
+  });
+}
+
+function applyTheme(k, v) {
   html.dataset[k] = v;
-  try {
-    localStorage.setItem("food-" + k, v);
-  } catch {}
   paint();
   document
     .querySelectorAll("[data-setting]")
@@ -210,7 +296,7 @@ function chooseTheme(k, v) {
       ),
     );
 }
-function appearance() {
+function appearance(fromAccount = false) {
   const options = (k, list) =>
     list
       .map(
@@ -219,7 +305,7 @@ function appearance() {
       )
       .join("");
   modal(
-    `<section class="settings"><h2>Görünüm</h2><h3>Renk teması</h3><div class="row">${options(
+    `<section class="settings">${fromAccount ? accountBack() : ""}<h2>Görünüm</h2><h3>Renk teması</h3><div class="row">${options(
       "palette",
       [
         ["wine", "Bordo"],
@@ -230,7 +316,7 @@ function appearance() {
       ["light", "Açık"],
       ["dark", "Koyu"],
       ["auto", "Sistem"],
-    ])}</div><p class="muted">Seçimin bu tarayıcıda saklanır.</p>${btn("Tamam", "box.close()", "primary")}</section>`,
+    ])}</div><p class="muted">${viewer ? "Görünüm ayarların hesabına kaydedilir." : "Seçimin bu tarayıcıda saklanır."}</p>${btn("Tamam", "box.close()", "primary")}</section>`,
   );
 }
 scheme.addEventListener("change", paint);
@@ -258,24 +344,26 @@ function renderRoute() {
     }
   }
   activeAuthor = author?.authorSlug || "";
-  const favorite = path === "/favoriler";
-  const target = author ? authorLink(author) : favorite ? "/favoriler" : "/";
+  const mine = viewer && path === "/tariflerim";
+  const favorite = viewer && path === "/favoriler";
+  const target = mine ? "/tariflerim" : author ? authorLink(author) : favorite ? "/favoriler" : "/";
   if (legacy || location.pathname !== target)
     history.replaceState(null, "", target);
   const label = author ? ownerName(author) : "";
   document.title = (label ? label + " · " : "") + "Malikcan Sağlık Food List";
-  renderPage(author ? "Yazar" : favorite ? "Favoriler" : "Tariflerim", label);
+  renderPage(mine ? "Tariflerim" : author ? "Yazar" : favorite ? "Favoriler" : "Tüm Tarifler", label);
   if (!author && path.startsWith(prefix))
-    note("Bu tarif sahibine ait tarif bulunamadı. Tariflerim sayfasına döndün.");
+    note("Bu tarif sahibine ait tarif bulunamadı. Tüm tariflere döndün.");
 }
 
 function navigate(target) {
+  if (!discardEditor()) return;
   if (location.pathname !== target) history.pushState(null, "", target);
   renderRoute();
 }
 
 function go(view) {
-  navigate(view === "Favoriler" ? "/favoriler" : "/");
+  navigate(view === "Tariflerim" ? "/tariflerim" : view === "Favoriler" ? "/favoriler" : "/");
 }
 
 document.addEventListener("click", (event) => {
@@ -284,27 +372,49 @@ document.addEventListener("click", (event) => {
   event.preventDefault();
   navigate(link.pathname);
 });
-window.addEventListener("popstate", renderRoute);
+window.addEventListener("popstate", () => {
+  if (discardEditor()) renderRoute();
+  else history.pushState(null, "", renderedPath);
+});
+let renderedPath = location.pathname;
+
+function recipeSearch(home) {
+  const input = `<input class="search" type="search" aria-label="Tarif, malzeme veya tarif sahibi ara"
+    placeholder="${home ? "Tarif, malzeme ara" : "Tarif, malzeme veya tarif sahibi ara"}"
+    oninput="query=this.value.trim();cards()">`;
+  if (!home) return input;
+  return `<section class="hero"><div>
+    <small>Herkesin mutfağı</small>
+    <h1>Bugün ne pişirsek?</h1>
+    <div class="heroSearch" role="search">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      ${input}
+      <button type="button" id="suggest" aria-label="Rastgele tarif öner" title="Rastgele tarif öner">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-2 4-3.5M14 9c1.5-2 2.5-3 4-3h3m-3-3 3 3-3 3"/></svg>
+        <span>Tarif öner</span>
+      </button>
+    </div></div>${$("art").innerHTML}</section>`;
+}
 
 function renderPage(n, label) {
+  renderedPath = location.pathname;
   page = n;
   cat = query = "";
   window.scrollTo(0, 0);
   $("nav").innerHTML =
     '<a href="/" class="brand"><img alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjEwIDcgMjk0IDI5NCIgd2lkdGg9IjI5NCIgaGVpZ2h0PSIyOTQiPgo8cmVjdCB4PSIxMCIgeT0iNyIgd2lkdGg9IjI5NCIgaGVpZ2h0PSIyOTQiIHJ4PSI2MCIgZmlsbD0iI2Y3ZWVlOSIvPgo8ZyBmaWxsPSIjNWIyMDI0Ij4KPHBhdGggZD0iTTk2IDc3LjUgMTI2IDQ3QzE0NiAyNyAxNzYgMjYgMTk3IDQ3TDI3MSAxMjFRMzAyIDE1NiAyNzEgMTkxTDE5NyAyNjVDMTc2IDI4NiAxNDYgMjg2IDEyNiAyNjVMNTIgMTkxQzMyIDE3MSAzMiAxNDEgNTIgMTIxTDgxIDkyIDY0IDc3IDI5IDQyUTI0IDM3IDMwIDMyTDM2IDI2IDQyIDI1IDMyIDM2UTMwIDM4IDMzIDQxTDY4IDc2IDgyIDg4IDk2IDEwMlE5OSAxMDYgMTAyIDEwNUwxMDcgMTEwQzgzIDEzOSA4NiAxODEgMTEzIDIwNkE3MCA3MCAwIDEgMCAxMTcgMTAxTDExMSA5NSAxMTIgOTJaIi8+CjxwYXRoIGQ9Ik00NSAzNlE0OCAzNCA1MSAzN0w1MyA0MFE1NSA0MyA1MSA0Nkw0NyA0NyA1MCA0MloiLz4KPHBhdGggZD0iTTEyNyAxMDJBNjQgNjQgMCAxIDEgMTg4IDIxM0E2MiA2MiAwIDAgMCAxMjcgMTAyWiIvPgo8L2c+PC9zdmc+DQo="><span>Malikcan Sağlık <em>Food List</em></span></a>' +
-    ["Tariflerim", "Favoriler"]
+    (viewer ? ["Tüm Tarifler", "Tariflerim", "Favoriler"] : ["Tüm Tarifler"])
       .map((x) => btn(x, "go('" + x + "')", page === x ? "active" : "plain"))
       .join("") +
-    btn("+ Tarif ekle", "edit()", "primary") +
+    (viewer ? btn("+ Tarif ekle", "edit()", "primary") : btn("Kayıt ol", "registerDialog()", "plain")) +
+    btn(viewer ? (viewer.admin ? "Yönetici" : "Hesabım") : "Giriş yap", "accountDialog()", viewer ? "plain" : "primary") +
     '<div class="tools"><button type="button" aria-label="Tema" title="Tema" onclick="appearance()"><span class="swatch"></span><span>Tema</span></button><button type="button" id="lightSwitch" onclick="chooseTheme(&quot;mode&quot;,html.dataset.shade===&quot;dark&quot;?&quot;light&quot;:&quot;dark&quot;)"></button></div>';
   paint();
+  $("nav").querySelector(".active")?.setAttribute("aria-current", "page");
 
   root.innerHTML =
-    (n === "Tariflerim"
-      ? `<section class="hero"><div><small>Malikcan’ın mutfağı</small><h1>Bugün ne pişirsek?</h1><p>Evdeki malzemelerle bir tarif ara ya da favorilerinden birini seç.</p></div>${$("art").innerHTML}</section>`
-      : "") +
-    `<div class="row between"><h2>${activeAuthor ? esc(label) + " · Tarifler" : n} <span class="muted" id="count"></span></h2><input class="search" type="search" aria-label="Tarif, malzeme veya tarif sahibi ara" placeholder="Tarif, malzeme veya tarif sahibi ara" oninput="query=lower(this.value);cards()"></div><div class="tags row" id="filters"></div><div id="cards" class="grid"></div>`;
-  root.insertAdjacentHTML("beforeend", btn("Çöp kutusu", "openTrash()", "plain"));
+    (n === "Tüm Tarifler" ? recipeSearch(true) : "") +
+    `<button id="refreshList" type="button" hidden onclick="location.reload()">Değişiklikler var · Sayfayı yenile</button><div class="row between"><h2>${activeAuthor ? esc(label) + " · Tarifler" : n} <span class="muted" id="count" aria-live="polite"></span></h2>${n === "Tüm Tarifler" ? "" : recipeSearch(false)}</div><div class="tags row" id="filters"></div><div id="cards" class="grid"></div>`;
   cards();
 }
 const categories = [
@@ -357,17 +467,26 @@ function byline(recipe) {
   return `<a class="byline" href="${esc(authorLink(recipe))}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2" stroke-linecap="round"/></svg><span>Tarif sahibi <strong>${esc(ownerName(recipe))}</strong></span></a>`;
 }
 
+function clearFilters() {
+  cat = query = "";
+  const input = root.querySelector(".search");
+  input.value = "";
+  cards();
+  input.focus();
+}
+
 function cards() {
-  const available = new Set(page === "Tariflerim" ? categories : []);
+  const available = new Set();
   const list = [];
-  const term = query.trim();
+  const terms = searchKey(query).split(/\s+/).filter(Boolean);
   for (const recipe of recipes) {
+    if (page === "Tariflerim" && recipe.authorSlug !== viewer.slug) continue;
     if (activeAuthor) {
       if (recipe.authorSlug !== activeAuthor) continue;
     } else if (page === "Favoriler" && !recipe.fav) continue;
     // Keep categories visible even when a search has no matches.
     available.add(recipe.cat);
-    if (!term || searchable(recipe).includes(term)) list.push(recipe);
+    if (terms.every(term => searchable(recipe).includes(term))) list.push(recipe);
   }
   const cats = ["", ...available];
   if (!cats.includes(cat)) cat = "";
@@ -378,10 +497,21 @@ function cards() {
     filters.dataset.signature = filterKey;
   }
   const visible = cat ? list.filter((recipe) => recipe.cat === cat) : list;
+  const suggest = $("suggest");
+  if (suggest) {
+    suggest.disabled = visible.length === 0;
+    suggest.onclick = () => {
+      if (visible.length) show(visible[Math.floor(Math.random() * visible.length)].id);
+    };
+  }
   $("count").textContent = visible.length;
   $("cards").innerHTML =
     visible.map(card).join("") ||
-    `<div class="panel">${cat && !query && page === "Tariflerim" ? "Bu kategoride henüz tarif yok. " + btn("+ Tarif ekle", "edit()", "primary") : "Aradığınız tarif bulunamadı."}</div>`;
+    (!query && !cat && page === "Tariflerim" ? `<div class="panel">Henüz tarif eklemedin. ${btn("İlk tarifini ekle", "edit()", "primary")}</div>` : "") ||
+    (!query && !cat && page === "Favoriler" ? `<div class="panel">Henüz favorin yok. Tariflerin üzerindeki yıldızla favorilerine ekleyebilirsin.</div>` : "") ||
+    (cat || query
+      ? `<div class="panel">Bu aramayla eşleşen tarif yok. ${btn("Filtreleri temizle", "clearFilters()", "plain")}</div>`
+      : '<div class="panel">Henüz tarif eklenmedi.</div>');
 }
 function pic(x) {
   if (/^\/photo\/\d+\/\d+$/.test(x)) return `<img loading="lazy" decoding="async" src="${x}" alt="">`;
@@ -408,7 +538,7 @@ function card(recipe) {
 }
 
 function recipeVideo(id) {
-  if (id !== 12) return "";
+  if (id !== 12 || !lower(find(id)?.title).includes("ramen")) return "";
   return `<section class="recipe-film">
     <button type="button" class="film-launch" onclick="playRamen(this)">
       <img src="/media/ramen.jpg" alt="" width="84" height="76">
@@ -447,41 +577,33 @@ function show(id) {
   const recipe = find(id);
   if (!recipe) return note("Tarif bulunamadı.");
   const { cat, serv, title, photo, fav, ing, steps } = recipe;
-  const ingredients = ing.map(([name, quantity, unit]) => {
-    const label = [quantity, unit, name].filter(Boolean).join(" ");
-    return `<label><input type="checkbox"> ${esc(label)}</label>`;
-  });
   modal(`
-    <div id="detail-${id}"${paintCategory(cat)}>
+    <section class="recipeSheet"><div id="detail-${id}"${paintCategory(cat)}>
       <small class="tag">${esc(cat)}${serv ? " · " + esc(serv) + " porsiyon" : ""}</small>
       <h2>${esc(title)}</h2>
       ${pic(photo)}
       ${byline(recipe)}
-      <div class="row">
+      <div class="row recipeActions">
         ${calorieButton(recipe)}
         <button type="button" id="detailFavorite" aria-pressed="${fav}" onclick="react(${id})">${fav ? "★ Favoride" : "☆ Favori"}</button>
-        ${btn("Düzenle", `edit(${id})`)}
-        ${btn("Sil", `deleteRecipe(${id})`, "danger")}
+        ${recipe.canEdit ? btn("Düzenle", `edit(${id})`) : ""}
+        ${recipe.canEdit ? btn("Sil", `deleteRecipe(${id})`, "danger") : ""}
       </div>
       ${recipeVideo(id)}
-      <h3>Malzemeler</h3>${ingredients.join("")}
+      ${ingredientList(recipe)}
       <h3>Yapılışı</h3>
-      <ol>${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>
-    </div>`);
+      <ol class="directions">${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>
+    </div></section>`);
+  bindIngredients(recipe);
 }
 
 function deleteRecipe(id) {
-  try {
-    localStorage.setItem("food-storage-test", "1");
-    localStorage.removeItem("food-storage-test");
-  } catch {
-    return note("Geri yükleme için tarayıcı depolamasına izin ver.");
-  }
   const recipe = find(id);
-  if (confirm(`“${recipe.title}” çöp kutusuna taşınsın mı? Bu tarayıcıdan 30 gün içinde geri alabilirsin.`))
+  if (confirm(`“${recipe.title}” çöp kutusuna taşınsın mı? 30 gün içinde hesabından geri alabilirsin.`))
     sync("delete", { id, revision: recipe.revision });
 }
 function react(id, detail = true) {
+  if (!viewer) return accountDialog();
   sync("react", { id, favorite: !find(id).fav }, page, detail ? id : 0);
 }
 function row([n = "", q = "", u = ""] = []) {
@@ -542,6 +664,7 @@ function readPhoto(input) {
 }
 
 function updateAuthorChoices() {
+  if (!viewer.admin) return;
   const input = box.querySelector("[name=author]");
   const choices = $("authorChoice");
   const key = authorKey(input.value);
@@ -557,7 +680,11 @@ function updateAuthorChoices() {
   for (const [slug, title] of matches)
     choices.add(new Option(title + " · " + slug, slug));
   choices.add(new Option("Aynı isimde farklı bir kişi", "+"));
-  const preferred = find(editing)?.authorSlug || activeAuthor;
+  if (viewer.admin && authorKey(viewer.name) === key && !matches.has(viewer.slug)) {
+    choices.add(new Option("Kendi hesabım · " + viewer.slug, viewer.slug), 0);
+    matches.set(viewer.slug, viewer.name);
+  }
+  const preferred = find(editing)?.authorSlug || viewer.slug;
   if (matches.has(previous)) choices.value = previous;
   else if (matches.has(preferred)) choices.value = preferred;
   else if (matches.size > 1) choices.selectedIndex = -1;
@@ -565,6 +692,7 @@ function updateAuthorChoices() {
 
 let editing;
 function edit(id = 0) {
+  if (!viewer) return accountDialog();
   editing = id;
   let r = find(id) || {};
   photo = r.photo || "";
@@ -578,25 +706,33 @@ function edit(id = 0) {
           field(
             "author",
             "Tarif sahibi",
-            id ? ownerName(r) : "",
+            id ? ownerName(r) : viewer.name,
             "text",
-            'required maxlength="80" list="authorNames" oninput="updateAuthorChoices()" placeholder="Adınız ve soyadınız"',
+            !viewer.admin ? "readonly" : 'required maxlength="80" list="authorNames" oninput="updateAuthorChoices()" placeholder="Adınız ve soyadınız"',
           ) +
           `<datalist id="authorNames">${[...new Set(recipes.map(ownerName))].map(name => `<option value="${esc(name)}"></option>`).join("")}</datalist><label hidden>Tarif sahibi · örnek tarif<select id="authorChoice" name="authorChoice"></select></label>` +
           `<div class="row">${field("cat", "Kategori", r.cat || cat, "text", 'required list="cats"')}${field("serv", "Porsiyon", r.serv, "number", 'min="1"')}</div><datalist id="cats">${[...new Set([...categories, ...recipes.map((x) => x.cat), "Kahvaltı", "Ara öğün", "Tatlı", "Ana yemek"])].map((x) => `<option>${esc(x)}</option>`).join("")}</datalist>${upload()}<h3>Malzemeler</h3><div id="items">${(r.ing || [[]]).map((x) => row(x)).join("")}</div>${btn("+ Malzeme", `$('items').insertAdjacentHTML('beforeend',row())`)}<label>Hazırlanış · her adım ayrı satırda<textarea required name="steps">${esc(r.steps?.join("\n"))}</textarea></label>`,
       ),
   );
   updateAuthorChoices();
+  const editor = box.querySelector("form");
+  editor.oninput = () => { editor.dataset.dirty = "true"; };
+  editor.addEventListener("click", event => {
+    if (event.target.closest("button.plain")) editor.dataset.dirty = "true";
+  });
 }
 function saveRecipe(d) {
   if (box.querySelector("input[type=file]").disabled)
     return note("Fotoğrafın yüklenmesini bekle.");
   const ingredients = rows();
+  if (!d.title.trim() || !d.cat.trim() || !d.steps.trim()) return note("Tarif adı, kategori ve hazırlama adımlarını doldur.");
+  if (ingredients.some(row => !row[0])) return note("Boş malzeme satırını doldur veya kaldır.");
   if (!ingredients.length) return note("En az bir malzeme ekle.");
   d.author = d.author.trim();
   if (!d.author) return note("Tarif sahibinin adını yaz.");
   if ($("authorChoice").options.length && !d.authorChoice)
     return note("Aynı isimde birden fazla kişi var. Tarif sahibini seç.");
+  if (!editing && d.author === viewer.name && !d.authorChoice) d.authorChoice = viewer.slug;
   delete d.file;
   sync(
     "save",
@@ -614,7 +750,7 @@ function saveRecipe(d) {
         ing: ingredients,
       },
     },
-    "Tariflerim",
+    editing ? page : page === "Tariflerim" ? "Tariflerim" : "Tüm Tarifler",
   );
 }
 

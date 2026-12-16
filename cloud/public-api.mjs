@@ -88,14 +88,14 @@ export async function backfillAuthors(db) {
 }
 
 export function pagePath(path) {
-  return /^\/(?:favoriler|tarif-sahibi\/[^/]+)\/?$/.test(path) ? "/" : path;
+  return /^\/(?:favoriler|tariflerim|tarif-sahibi\/[^/]+)\/?$/.test(path) ? "/" : path;
 }
 
 async function recycle(db, id, revision) {
   const token = crypto.randomUUID();
   const [, removed] = await db.batch([
     db.prepare(`INSERT INTO recipe_trash
-      SELECT ?, k.id, k.data, k.fav, k.revision, a.name, a.name_key, a.slug, unixepoch()+2592000
+      SELECT ?, k.id, k.data, k.fav, k.revision, a.name, a.name_key, a.slug, unixepoch()+2592000, a.member_id
       FROM kitchen k JOIN authors a ON a.id=k.author_id
       WHERE k.id=? AND (? IS NULL OR k.revision=?)`).bind(token, id, revision, revision),
     db.prepare(`DELETE FROM kitchen WHERE id=? AND EXISTS
@@ -142,13 +142,13 @@ function recipeFromRow(row) {
   return { ...recipe, cat: categoryName(recipe.cat), revision: row.revision, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav) };
 }
 
-async function listRecipes(db, light = false) {
+async function listRecipes(db, user, light = false) {
   const fields = light ? `json_remove(k.data, '$.photo') AS data, length(json_extract(k.data, '$.photo')) AS hasPhoto` : "k.data";
   const { results } = await db
-    .prepare(`SELECT k.id, ${fields}, k.revision, k.fav, a.name, a.slug
+    .prepare(`SELECT k.id, ${fields}, k.revision, CASE WHEN ? THEN k.fav ELSE EXISTS(SELECT 1 FROM stars WHERE member_id=? AND recipe_id=k.id) END AS fav, a.name, a.slug, a.member_id
       FROM kitchen k JOIN authors a ON a.id = k.author_id ORDER BY k.id DESC`)
-    .all();
-  return json({ recipes: results.map(row => ({ ...recipeFromRow(row), ...(light && {photo: row.hasPhoto ? `/photo/${row.id}/${row.revision}` : ""}) })), user: { id: 1 } });
+    .bind(user?.admin ?? 0, user?.id ?? null).all();
+  return json({ recipes: results.map(row => ({ ...recipeFromRow(row), canEdit: Boolean(user && (user.admin || row.member_id === user.id)), ...(light && {photo: row.hasPhoto ? `/photo/${row.id}/${row.revision}` : ""}) })), user });
 }
 
 async function saveRecipe(db, id, recipe, choice, revision, keepPhoto) {
@@ -203,15 +203,33 @@ async function saveRecipe(db, id, recipe, choice, revision, keepPhoto) {
   } };
 }
 
-async function handleRecipe(db, { a, id = 0, data, delta, favorite, revision = null, token, light }) {
-  if (a === "state") return listRecipes(db, light === true);
+async function handleRecipe(db, user, { a, id = 0, data, delta, favorite, revision = null, token, light }) {
+  if (a === "state") return listRecipes(db, user, light === true);
+  if (!user) return error("Bu işlem için giriş yap.", 401);
+  if (a === "trash") {
+    const { results } = await db.prepare(`SELECT id, token, expires, name,
+      json_extract(data,'$.title') AS title FROM recipe_trash
+      WHERE expires>unixepoch() AND (?=1 OR member_id=?)
+      ORDER BY expires DESC, id DESC`).bind(user.admin, user.id).all();
+    return json({ items: results });
+  }
   if (revision !== null && (!Number.isSafeInteger(revision) || revision < 1))
     return error("Geçersiz tarif sürümü.", 400);
   if (!Number.isSafeInteger(id) || id < 0 || (!id && a !== "save"))
     return error("Geçersiz tarif numarası.", 400);
+  if (!user.admin && id && ["save", "delete", "restore"].includes(a)) {
+    if (a !== "restore" && !revision) return error("Sayfayı yenile.", 409);
+    const owner = a === "restore"
+      ? await db.prepare("SELECT member_id FROM recipe_trash WHERE id=? AND token=?").bind(id, typeof token === "string" ? token : "").first()
+      : await db.prepare("SELECT a.member_id FROM kitchen k JOIN authors a ON a.id=k.author_id WHERE k.id=? AND k.revision=?").bind(id, revision).first();
+    if (!owner) return error("Kayıt değişti veya bulunamadı.", 409);
+    if (owner.member_id !== user.id) return error("Yalnızca kendi tarifini değiştirebilirsin.", 403);
+  }
   let change;
   switch (a) {
     case "save": {
+      if (!user.admin || (!id && !data?.author))
+        data = { ...data, author: user.name, authorChoice: user.slug };
       const recipe = normalizeRecipe(data);
       if (!recipe)
         return error(
@@ -231,6 +249,18 @@ async function handleRecipe(db, { a, id = 0, data, delta, favorite, revision = n
     case "react": {
       if (favorite !== undefined && typeof favorite !== "boolean")
         return error("Favori seçimi geçersiz.", 400);
+      if (!user.admin) {
+        if (typeof favorite !== "boolean") return error("Favori seçimi gerekli.", 400);
+        const write = favorite
+          ? db.prepare("INSERT OR IGNORE INTO stars SELECT ?,id FROM kitchen WHERE id=?")
+          : db.prepare("DELETE FROM stars WHERE member_id=? AND recipe_id=?");
+        const [, check] = await db.batch([
+          write.bind(user.id, id),
+          db.prepare("SELECT id FROM kitchen WHERE id=?").bind(id),
+        ]);
+        if (check.results.length) change = { id, fav: favorite };
+        break;
+      }
       // Older clients only send an id and expect a toggle.
       const row = await db.prepare(
         "UPDATE kitchen SET fav = COALESCE(?, 1 - fav) WHERE id = ? RETURNING fav"
@@ -244,25 +274,37 @@ async function handleRecipe(db, { a, id = 0, data, delta, favorite, revision = n
     case "restore":
       if (!await recover(db, id, token))
         return error("Tarif geri alınamadı. Süre dolmuş veya kayıt değişmiş olabilir.", 409);
-      return listRecipes(db, light === true);
+      return listRecipes(db, user, light === true);
     default:
       return error("Bilinmeyen işlem.", 400);
   }
   if (!change && revision !== null) return error("Tarif değişmiş veya silinmiş. Sayfayı yenile.", 409);
   if (!change) return error("Tarif bulunamadı. Sayfayı yenile.", 404);
+  if (change.recipe) {
+    change.recipe.canEdit = true;
+    if (!user.admin) change.recipe.fav = Boolean(await db.prepare(
+      "SELECT 1 FROM stars WHERE member_id=? AND recipe_id=?"
+    ).bind(user.id, change.recipe.id).first());
+  }
   // Older tabs still expect a full snapshot after a write.
-  return delta === true ? json(change) : listRecipes(db);
+  return delta === true ? json(change) : listRecipes(db, user);
 }
 
 export default {
   async scheduled(event, env) {
+    await env.DB.prepare("DELETE FROM member_sessions WHERE expires <= unixepoch()").run();
+    await env.DB.prepare("DELETE FROM auth_limits WHERE expires <= unixepoch()").run();
     await env.DB.prepare("DELETE FROM recipe_trash WHERE expires <= unixepoch()").run();
   },
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = pagePath(url.pathname);
     const photo = /^\/photo\/(\d+)\/(\d+)$/.exec(path);
-    if (request.method === "GET" && photo) return servePhoto(env.DB, Number(photo[1]), Number(photo[2]));
+    if (request.method === "GET" && photo) {
+      if (!env.DB) return error("Veritabanı bağlantısı eksik.", 503);
+      if (!photo.slice(1).every(n => Number.isSafeInteger(Number(n)))) return error("Geçersiz fotoğraf.", 400);
+      return servePhoto(env.DB, Number(photo[1]), Number(photo[2]));
+    }
     if (request.method === "GET" && Object.hasOwn(files, path)) {
       const [type, body, etag] = files[path];
       const assetHeaders = {
@@ -297,7 +339,26 @@ export default {
       return error("İstek okunamadı.", 400);
     }
     try {
-      return await handleRecipe(env.DB, input);
+      if (["login", "register"].includes(input.a))
+        return await authenticate(request, env, input);
+      const user = await currentUser(request, env.DB);
+      if (input.a !== "state" && Object.hasOwn(input, "account") &&
+          input.account !== (user?.id ?? null))
+        return error("Oturum değişti. Sayfayı yenileyip hesabını kontrol et.", 401);
+      if (input.a === "logout") return await authenticate(request, env, input);
+      if (input.a === "preference") {
+        if (!user || user.id !== input.account) return error("Oturum değişti. Sayfayı yenile.", 401);
+        const { setting, value } = input;
+        const allowed = setting === "palette" ? ["wine", "sage", "plum"]
+          : setting === "mode" ? ["auto", "light", "dark"] : [];
+        if (!allowed.includes(value)) return error("Geçersiz görünüm seçimi.", 400);
+        const sql = setting === "palette"
+          ? "UPDATE members SET palette=? WHERE id=?"
+          : "UPDATE members SET mode=? WHERE id=?";
+        await env.DB.prepare(sql).bind(value, user.id).run();
+        return json({ ok: true });
+      }
+      return await handleRecipe(env.DB, user, input);
     } catch {
       return error("İşlem tamamlanamadı. Lütfen tekrar dene.", 500);
     }

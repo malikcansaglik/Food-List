@@ -7,15 +7,18 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   modules: true,
   scriptPath: "cloud/public-worker.mjs",
   compatibilityDate: "2025-12-01",
+  bindings: { ADMIN_SETUP_CODE: "test-only-setup-key-not-for-production" },
   d1Databases: ["DB"],
 }));
 
+let cookie = "";
 async function post(payload, status = 200) {
   const response = await runtime.dispatchFetch("https://example.org/", {
     method: "POST",
-    headers: { Origin: "https://example.org", "X-Listem": "1" },
+    headers: { Cookie: cookie, Origin: "https://example.org", "X-Listem": "1" },
     body: JSON.stringify({ ...payload, delta: true }),
   });
+  if (response.headers.has("Set-Cookie")) cookie = response.headers.get("Set-Cookie").split(";")[0];
   const body = await response.json();
   assert.equal(response.status, status, JSON.stringify(body));
   return body;
@@ -23,10 +26,10 @@ async function post(payload, status = 200) {
 
 try {
   const db = await runtime.getD1Database("DB");
-  for (const name of ["public-schema", "001-authors", "002-author-cleanup", "003-recovery"]) {
+  for (const name of ["public-schema", "001-authors", "002-author-cleanup", "003-recovery", "004-members"]) {
     const sql = readFileSync("cloud/" + name + ".sql", "utf8").replace(/^--.*$/gm, "");
     // Trigger bodies contain their own semicolons.
-    const separator = name === "002-author-cleanup" ? /(?<=END;)/ : /;/;
+    const separator = /;(?=\s*(?:CREATE|ALTER|DROP|$))/;
     for (const statement of sql.split(separator)) {
       if (statement.trim()) await db.prepare(statement).run();
     }
@@ -36,6 +39,9 @@ try {
     title: "Deneme", cat: "Tatlı", author: "Gizem Tülü",
     ing: [["Su", "", ""]], steps: ["Hazırla"],
   };
+  await post({a:"save", data}, 401);
+  const credentials = { name:"Test", username:"admin-test", password:crypto.randomUUID() };
+  await post({a:"register", ...credentials, setup:"test-only-setup-key-not-for-production"});
   const create = () => post({ a: "save", data });
   const pair = await Promise.all([create(), create()]);
   for (const { recipe } of pair) assert.equal(recipe.authorSlug, "gizem-tulu");
@@ -47,7 +53,7 @@ try {
     assert.equal(result.deleted, recipe.id);
   }
   await post({ a: "save", id, data }, 404);
-  assert.equal(await db.prepare("SELECT count(*) AS n FROM authors").first("n"), 0);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM authors WHERE member_id IS NULL").first("n"), 0);
   const upload = await post({ a: "save", light: true,
     data: { ...data, photo: "data:image/png;base64,AQID" } });
   const photoId = upload.recipe.id;
@@ -60,6 +66,48 @@ try {
   assert.equal(restored.recipes[0].revision, 2);
   assert.equal(restored.recipes[0].photo, "/photo/" + photoId + "/2");
   await post({ a: "save", id: photoId, revision: 1, data }, 409);
+  await post({ a: "logout" });
+  await post({ a: "register", name: data.author, username: "member1", password: credentials.password, admin: true });
+  const member = await post({a:"state"});
+  assert.equal(member.user.admin, 0);
+  assert.equal((await post({ a: "trash" })).items.length, 0);
+  await post({ a: "save", account: member.user.id + 1, data }, 401);
+  await post({ a: "react", id: 999999, favorite: true }, 404);
+  assert.equal(member.recipes[0].canEdit, false);
+  assert.equal(member.recipes[0].fav, false);
+  await post({a:"delete",id:photoId,revision:2},403);
+  await post({a:"save",id:photoId,revision:2,data},403);
+  const mine = await post({a:"save",data:{...data,author:"Someone else",authorChoice:"+"}});
+  assert.equal(mine.recipe.authorSlug,member.user.slug);
+  assert.equal(mine.recipe.author,member.user.name);
+  const own = {id:mine.recipe.id, revision:1};
+  await post({a:"save",...own,data});
+  const removed = await post({a:"delete",id:own.id,revision:2});
+  await post({a:"logout"});
+  await post({a:"login",username:"member1",password:credentials.password});
+  const trash = (await post({a:"trash"})).items;
+  assert.equal(trash.length, 1);
+  assert.equal(trash[0].token, removed.token);
+  await post({a:"restore",id:own.id,token:trash[0].token});
+  assert.equal((await post({a:"trash"})).items.length, 0);
+  const pref = { a: "preference", account: member.user.id, setting: "palette", value: "sage" };
+  await post(pref);
+  await post({ ...pref, setting: "mode", value: "dark" });
+  await post({ ...pref, setting: "admin", value: "1" }, 400);
+  const stale = cookie;
+  await post({a:"logout"});
+  cookie = stale;
+  await post({a:"save",data},401);
+  await post({a:"login",username:"member1",password:credentials.password});
+  const again = (await post({a:"state"})).user;
+  assert.equal(again.palette, "sage");
+  assert.equal(again.mode, "dark");
+  await post({a:"logout"});
+  await post({a:"login",...credentials});
+  await post(pref, 401);
+  assert.equal((await post({a:"state"})).user.palette, "wine");
+  assert.equal((await post({a:"state"})).user.admin,1);
+  await post({a:"delete",id:own.id,revision:3});
   console.log("D1 PASS");
 } finally {
   await runtime.dispose();

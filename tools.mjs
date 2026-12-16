@@ -42,8 +42,8 @@ function deploy() {
   if (verification?.results?.[0]?.missing !== 0)
     throw Error("Tarif sahibi geçişi eksik. Yayın durdu.");
   const schema = JSON.parse(cf(["d1", "execute", dbName, "--remote", "--json",
-    "--command", "SELECT revision FROM kitchen UNION ALL SELECT revision FROM recipe_trash LIMIT 0"], true));
-  if (!schema[0]?.success) throw Error("003-recovery.sql geçişi eksik.");
+    "--command", "SELECT member_id FROM authors UNION ALL SELECT revision FROM kitchen UNION ALL SELECT revision FROM recipe_trash LIMIT 0"], true));
+  if (!schema[0]?.success) throw Error("004-members.sql geçişi eksik.");
   run(["cloud/require-backup.mjs"]);
   const config = {
     name: "yemek-listem",

@@ -10,18 +10,27 @@ db.exec(readFileSync(new URL("./public-schema.sql", import.meta.url), "utf8"));
 db.exec(readFileSync(new URL("./001-authors.sql", import.meta.url), "utf8"));
 db.exec(readFileSync(new URL("./002-author-cleanup.sql", import.meta.url), "utf8"));
 db.exec(readFileSync(new URL("./003-recovery.sql", import.meta.url), "utf8"));
+db.exec(readFileSync(new URL("./004-members.sql", import.meta.url), "utf8"));
 const queries = [];
-const env = { DB: localDatabase(db, (sql) => queries.push(sql)) };
+const env = { ADMIN_SETUP_CODE: crypto.randomUUID(), DB: localDatabase(db, sql => {
+  if (!sql.includes("FROM member_sessions")) queries.push(sql);
+}) };
+let cookie = "";
 const origin = "https://example.org";
 const send = (body) =>
   worker.fetch(
     new Request(origin, {
       method: "POST",
-      headers: { Origin: origin, "X-Listem": "1" },
+      headers: { Cookie: cookie, Origin: origin, "X-Listem": "1" },
       body: JSON.stringify({ delta: true, ...body }),
     }),
     env,
   );
+const credentials = { username: "tester", password: crypto.randomUUID(), name: "Test Admin" };
+const signup = await send({ a: "register", ...credentials, setup: env.ADMIN_SETUP_CODE });
+assert.equal(signup.status, 200);
+cookie = signup.headers.get("Set-Cookie").split(";")[0];
+queries.length = 0;
 const data = {
   title: "Deneme",
   author: "Gizem Nur Tülü",
@@ -101,7 +110,7 @@ const repeat = await saveAs(other.authorSlug);
 assert.equal(repeat.authorSlug, other.authorSlug);
 assert.equal((await send({ a: "save", data: { ...data, authorChoice: "missing" } })).status, 400);
 for (const item of [first, other, repeat]) await send({ a: "delete", id: item.id });
-const authorCount = () => db.prepare("SELECT count(*) AS n FROM authors").get().n;
+const authorCount = () => db.prepare("SELECT count(*) AS n FROM authors WHERE member_id IS NULL").get().n;
 assert.equal(authorCount(), 0);
 // A deleted recipe cannot be edited into an orphaned author.
 assert.equal((await send({ a: "save", id: 99999, data })).status, 404);
@@ -125,7 +134,7 @@ const moved = await send({
 assert.equal(moved.status, 200);
 assert.equal((await moved.json()).recipe.authorSlug, "yeni-kisi");
 assert.equal(authorCount(), 1);
-assert.equal(db.prepare("SELECT name FROM authors").get().name, "Yeni kişi");
+assert.equal(db.prepare("SELECT name FROM authors WHERE member_id IS NULL").get().name, "Yeni kişi");
 await send({ a: "delete", id: sibling.id });
 assert.equal(authorCount(), 0);
 const restored = await saveAs("");
@@ -168,12 +177,20 @@ if (process.argv.includes("--ui")) {
     page.setDefaultTimeout(3500);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    await page.context().addCookies([{
+      name: "__Host-food", value: cookie.split("=")[1], url: origin,
+      secure: true, httpOnly: true, sameSite: "Lax",
+    }]);
     await page.route("**/*", async (route) => {
       const request = route.request();
       if (new URL(request.url()).origin !== origin) return route.abort();
       const response =
         request.method() === "POST"
-          ? await send(request.postDataJSON())
+          ? await worker.fetch(new Request(origin, {
+              method: "POST", headers: { Origin: origin, "X-Listem": "1",
+                Cookie: (await request.allHeaders()).cookie || "" },
+              body: request.postData(),
+            }), env)
           : await worker.fetch(new Request(request.url()), env);
       await route.fulfill({
         status: response.status,
@@ -193,6 +210,9 @@ if (process.argv.includes("--ui")) {
     await click("+ Tarif ekle");
     const fill = (name, value) => page.fill('[name="' + name + '"]', value);
     await fill("title", data.title);
+    page.once("dialog", d => d.dismiss());
+    await click("Kapat");
+    assert.equal(await page.inputValue("[name=title]"), data.title);
     await fill("author", data.author);
     assert.equal(await page.locator("[name=desc]").count(), 0);
     await fill("cat", data.cat);
@@ -206,6 +226,16 @@ if (process.argv.includes("--ui")) {
     await click("Kaydet");
     await click("Çorba");
     assert.equal(await page.innerText("article .byline strong"), data.author);
+    await page.fill(".search", "corba tulu");
+    assert.equal(await page.locator("article").count(), 1);
+    await click("Rastgele tarif öner");
+    assert.equal(await page.innerText("dialog h2"), data.title);
+    await click("Kapat");
+    await page.fill(".search", "zzzz");
+    assert(await page.locator("#suggest").isDisabled());
+    await click("Filtreleri temizle");
+    assert.equal(await page.inputValue(".search"), "");
+    await click("Çorba");
     await click("Deneme favorisi");
     await page.waitForSelector("article [aria-pressed=true]");
     assert.equal(await page.locator(".tags .active").innerText(), "Çorba");
@@ -213,6 +243,13 @@ if (process.argv.includes("--ui")) {
     await click("Tarifi gör →");
 
     const ingredient = page.locator("dialog input[type=checkbox]").first();
+    await ingredient.check();
+    assert.equal(await page.innerText("#prepCount"), "Hepsi hazır");
+    await click("Kapat");
+    await click("Tarifi gör →");
+    assert(await ingredient.isChecked());
+    await click("Sıfırla");
+    assert(!await ingredient.isChecked());
     await ingredient.check();
     await click("★ Favoride");
     await page.waitForSelector("#detailFavorite[aria-pressed=false]");
@@ -244,10 +281,54 @@ if (process.argv.includes("--ui")) {
     await page.goto(profile);
     await page.waitForURL(origin + "/");
     await page.locator("#toast").waitFor();
+    await page.evaluate(() => localStorage.clear());
+    await click("Yönetici");
     await click("Çöp kutusu");
     await click("Geri yükle");
     await page.locator("article").waitFor();
     assert.equal(await page.locator("article h3").innerText(), "Yeni tarif");
+    await click("Yönetici");
+    await click("Çıkış yap");
+    await click("Kayıt ol");
+    const password = crypto.randomUUID();
+    await fill("name", "Üye Deneme");
+    await fill("username", "test_member");
+    await fill("password", password);
+    await page.locator("dialog form button.primary").click();
+    await click("Hesabım");
+    await click("Tariflerimi göster");
+    assert.equal(await page.locator("article").count(), 0);
+    await page.reload();
+    await page.getByText("İlk tarifini ekle").waitFor();
+    await click("Tüm Tarifler");
+    assert.equal(await page.locator("article").count(), 1);
+    await click("Hesabım");
+    await click("Görünüm ayarları");
+    await click("Adaçayı");
+    await click("Koyu");
+    await click("Tamam");
+    await click("+ Tarif ekle");
+    assert.equal(await page.inputValue("[name=author]"), "Üye Deneme");
+    assert.equal(await page.locator("[name=author]").isEditable(), false);
+    await click("Kapat");
+    await click("Tarifi gör →");
+    assert.equal(await page.getByRole("button", {name:"Sil", exact:true}).count(), 0);
+    await click("Kapat");
+    await click("Hesabım");
+    await click("Çıkış yap");
+    await click("Giriş yap");
+    assert.equal(await page.locator("html").getAttribute("data-palette"), "wine");
+    await fill("username", "test_member");
+    await fill("password", password);
+    await page.locator("dialog form button.primary").click();
+    await page.getByRole("button", {name:"Hesabım"}).waitFor();
+    assert.equal(await page.locator("html").getAttribute("data-palette"), "sage");
+    assert.equal(await page.locator("html").getAttribute("data-mode"), "dark");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    for (const width of [320, 390, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "overflow " + width);
+    }
     assert.deepEqual(errors, []);
     console.log("UI PASS");
   } finally {

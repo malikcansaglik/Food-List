@@ -39,6 +39,8 @@ if (!db.prepare("PRAGMA table_info(kitchen)").all().some((col) => col.name === "
 db.exec(readFileSync("cloud/002-author-cleanup.sql", "utf8"));
 if (!db.prepare("PRAGMA table_info(kitchen)").all().some(c => c.name === "revision"))
   db.exec("BEGIN;" + readFileSync("cloud/003-recovery.sql", "utf8") + "COMMIT;");
+if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='members'").get())
+  db.exec("BEGIN;" + readFileSync("cloud/004-members.sql", "utf8") + "COMMIT;");
 const host = "127.0.0.1:4388";
 const origin = "http://" + host;
 const files = {
@@ -48,6 +50,7 @@ const files = {
   "/style.css": ["style.css", "text/css"],
   "/nutrition.js": ["nutrition.js", "text/javascript"],
   "/recipe-tools.js": ["recipe-tools.js", "text/javascript"],
+  "/account.js": ["account.js", "text/javascript"],
   "/app.js": ["app.js", "text/javascript"],
 };
 createServer(async (req, res) => {
@@ -91,7 +94,7 @@ createServer(async (req, res) => {
         headers: req.headers,
         body: Buffer.concat(chunks),
       }),
-      { DB },
+      { DB, ADMIN_SETUP_CODE: process.env.ADMIN_SETUP_CODE },
     );
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(await response.text());
