@@ -11,6 +11,11 @@ const error = (message, status) => json({ error: message }, status);
 export const maxBytes = 1_800_000;
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 
+function categoryName(value) {
+  return cleanName(value).toLocaleLowerCase("tr-TR")
+    .replace(/(^| )\p{L}/gu, letter => letter.toLocaleUpperCase("tr-TR"));
+}
+
 function normalizeRecipe(data) {
   if (!text(data?.author) || data.author.trim().length > 80) return null;
   if (!text(data?.title) || !text(data.cat)) return null;
@@ -39,12 +44,12 @@ function normalizeRecipe(data) {
   if (!Array.isArray(steps) || !steps.length || !steps.every(text)) return null;
   return {
     title: data.title.trim(),
-    cat: data.cat.trim(),
+    cat: categoryName(data.cat),
     author: author.trim(),
     serv,
     photo,
-    ing,
-    steps,
+    ing: ing.map((row) => row.map((value) => value.trim())),
+    steps: steps.map((step) => step.trim()),
   };
 }
 
@@ -56,23 +61,18 @@ function slugFor(key) {
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "kisi";
 }
 
-async function resolveAuthor(db, name, choice) {
+async function resolveLegacyAuthor(db, name) {
   const key = nameKey(name);
-  if (choice && choice !== "+") {
-    const existing = await db.prepare("SELECT * FROM authors WHERE slug = ?")
-      .bind(choice).first();
-    return existing && nameKey(existing.name) === key ? existing : null;
-  }
+
   const base = slugFor(key);
   const suffix = crypto.randomUUID().slice(0, 8);
-  // A null key keeps explicitly separate people with the same name distinct.
   return db.prepare(`
     INSERT INTO authors(name, name_key, slug)
     VALUES (?, ?, CASE WHEN EXISTS(SELECT 1 FROM authors WHERE slug = ?)
       THEN ? ELSE ? END)
     ON CONFLICT(name_key) DO UPDATE SET name_key = excluded.name_key
     RETURNING id, name, slug
-  `).bind(cleanName(name), choice === "+" ? null : key, base, base + "-" + suffix, base).first();
+  `).bind(cleanName(name), key, base, base + "-" + suffix, base).first();
 }
 
 export async function backfillAuthors(db) {
@@ -81,7 +81,7 @@ export async function backfillAuthors(db) {
   ).all();
   for (const row of results) {
     const name = text(row.name) ? row.name : "Malikcan Sağlık";
-    const author = await resolveAuthor(db, name);
+    const author = await resolveLegacyAuthor(db, name);
     await db.prepare("UPDATE kitchen SET author_id = ? WHERE id = ? AND author_id IS NULL RETURNING id")
       .bind(author.id, row.id).first();
   }
@@ -91,33 +91,122 @@ export function pagePath(path) {
   return /^\/(?:favoriler|tarif-sahibi\/[^/]+)\/?$/.test(path) ? "/" : path;
 }
 
+async function recycle(db, id, revision) {
+  const token = crypto.randomUUID();
+  const [, removed] = await db.batch([
+    db.prepare(`INSERT INTO recipe_trash
+      SELECT ?, k.id, k.data, k.fav, k.revision, a.name, a.name_key, a.slug, unixepoch()+2592000
+      FROM kitchen k JOIN authors a ON a.id=k.author_id
+      WHERE k.id=? AND (? IS NULL OR k.revision=?)`).bind(token, id, revision, revision),
+    db.prepare(`DELETE FROM kitchen WHERE id=? AND EXISTS
+      (SELECT 1 FROM recipe_trash WHERE token=?) RETURNING id`).bind(id, token),
+  ]);
+  if (removed.results.length) return { deleted: id, token };
+}
+
+async function recover(db, id, token) {
+  if (typeof token !== "string" || token.length !== 36) return false;
+  const [, restored] = await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO authors(name,name_key,slug)
+      SELECT name,name_key,slug FROM recipe_trash
+      WHERE id=? AND token=? AND expires>unixepoch()`).bind(id, token),
+    db.prepare(`INSERT INTO kitchen(id,data,fav,author_id,revision)
+      SELECT t.id,t.data,t.fav,a.id,t.revision+1 FROM recipe_trash t
+      JOIN authors a ON a.slug=t.slug AND a.name_key IS t.name_key
+        AND (a.name_key IS NOT NULL OR a.name=t.name)
+      WHERE t.id=? AND t.token=? AND t.expires>unixepoch() RETURNING id`).bind(id, token),
+    db.prepare(`DELETE FROM recipe_trash WHERE token=? AND id=?
+      AND EXISTS(SELECT 1 FROM kitchen WHERE id=?)`).bind(token, id, id),
+  ]);
+  return restored.results.length === 1;
+}
+
+async function servePhoto(db, id, revision) {
+  const row = await db.prepare(`SELECT json_extract(data,'$.photo') AS photo
+    FROM kitchen WHERE id=? AND revision=?`).bind(id, revision).first();
+  const match = /^data:(image\/(?:jpeg|png|webp));base64,/.exec(row?.photo);
+  if (!match) return error("Fotoğraf bulunamadı.", 404);
+  let binary;
+  try {
+    binary = atob(row.photo.slice(match[0].length));
+  } catch {
+    return error("Fotoğraf okunamadı.", 422);
+  }
+  return new Response(Uint8Array.from(binary, c => c.charCodeAt(0)), {
+    headers: { ...headers, "Content-Type": match[1], "Cache-Control": "private, max-age=300" },
+  });
+}
+
 function recipeFromRow(row) {
   const { desc, ...recipe } = JSON.parse(row.data);
-  return { ...recipe, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav) };
+  return { ...recipe, cat: categoryName(recipe.cat), revision: row.revision, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav) };
 }
 
-async function listRecipes(db) {
+async function listRecipes(db, light = false) {
+  const fields = light ? `json_remove(k.data, '$.photo') AS data, length(json_extract(k.data, '$.photo')) AS hasPhoto` : "k.data";
   const { results } = await db
-    .prepare(`SELECT k.id, k.data, k.fav, a.name, a.slug
+    .prepare(`SELECT k.id, ${fields}, k.revision, k.fav, a.name, a.slug
       FROM kitchen k JOIN authors a ON a.id = k.author_id ORDER BY k.id DESC`)
     .all();
-  return json({ recipes: results.map(recipeFromRow), user: { id: 1 } });
+  return json({ recipes: results.map(row => ({ ...recipeFromRow(row), ...(light && {photo: row.hasPhoto ? `/photo/${row.id}/${row.revision}` : ""}) })), user: { id: 1 } });
 }
 
-async function saveRecipe(db, id, recipe, author) {
-  recipe.author = author.name;
-  const data = JSON.stringify(recipe);
-  const statement = id
-    ? db.prepare("UPDATE kitchen SET data = ?, author_id = ? WHERE id = ? RETURNING id, fav")
-        .bind(data, author.id, id)
-    : db.prepare("INSERT INTO kitchen (data, author_id) VALUES (?, ?) RETURNING id, fav")
-        .bind(data, author.id);
-  const row = await statement.first();
-  if (row) return { recipe: { ...recipe, authorSlug: author.slug, id: row.id, fav: Boolean(row.fav) } };
+async function saveRecipe(db, id, recipe, choice, revision, keepPhoto) {
+  let name = cleanName(recipe.author);
+  const key = nameKey(name);
+  const separate = choice === "+";
+  const selected = choice && !separate;
+  const base = slugFor(key);
+  const unique = base + "-" + crypto.randomUUID().slice(0, 12);
+  let createAuthor;
+  let lookup;
+  let params;
+
+  if (selected) {
+    const author = await db.prepare("SELECT name FROM authors WHERE slug = ?")
+      .bind(choice).first();
+    if (!author || nameKey(author.name) !== key) return null;
+    name = author.name;
+    // Recheck both fields during the write in case another tab removed the author.
+    lookup = "slug = ? AND name = ?";
+    params = [choice, author.name];
+  } else {
+    // A stale edit must not create a person after the recipe was deleted.
+    createAuthor = db.prepare(`
+      INSERT INTO authors(name, name_key, slug)
+      SELECT ?, ?, CASE WHEN ? OR EXISTS(SELECT 1 FROM authors WHERE slug = ?)
+        THEN ? ELSE ? END
+      WHERE ? = 0 OR EXISTS(SELECT 1 FROM kitchen WHERE id = ? AND (? IS NULL OR revision=?))
+      ON CONFLICT(name_key) DO NOTHING
+    `).bind(name, separate ? null : key, Number(separate), base, unique, base, id, id, revision, revision);
+    lookup = separate ? "slug = ?" : "name_key = ?";
+    params = [separate ? unique : key];
+  }
+
+  const data = JSON.stringify({ ...recipe, author: name });
+  const returning = `RETURNING id, fav, revision,
+    (SELECT name FROM authors WHERE id = kitchen.author_id) AS name,
+    (SELECT slug FROM authors WHERE id = kitchen.author_id) AS slug`;
+  const value = keepPhoto ? "json_set(?, '$.photo', COALESCE(json_extract(data, '$.photo'), ''))" : "?";
+  const write = id
+    ? db.prepare(`UPDATE kitchen SET revision=revision+1, data = ${value}, author_id = (SELECT id FROM authors WHERE ${lookup})
+        WHERE id = ? AND (? IS NULL OR revision=?) AND EXISTS(SELECT 1 FROM authors WHERE ${lookup}) ${returning}`)
+        .bind(data, ...params, id, revision, revision, ...params)
+    : db.prepare(`INSERT INTO kitchen(data, author_id)
+        SELECT ?, id FROM authors WHERE ${lookup} ${returning}`).bind(data, ...params);
+  const row = selected
+    ? await write.first()
+    : (await db.batch([createAuthor, write]))[1].results[0];
+  if (!row) return undefined;
+  return { recipe: {
+    ...recipe, revision: row.revision, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav),
+  } };
 }
 
-async function handleRecipe(db, { a, id = 0, data, delta }) {
-  if (a === "state") return listRecipes(db);
+async function handleRecipe(db, { a, id = 0, data, delta, favorite, revision = null, token, light }) {
+  if (a === "state") return listRecipes(db, light === true);
+  if (revision !== null && (!Number.isSafeInteger(revision) || revision < 1))
+    return error("Geçersiz tarif sürümü.", 400);
   if (!Number.isSafeInteger(id) || id < 0 || (!id && a !== "save"))
     return error("Geçersiz tarif numarası.", 400);
   let change;
@@ -131,39 +220,49 @@ async function handleRecipe(db, { a, id = 0, data, delta }) {
         );
       if (data.authorChoice != null && typeof data.authorChoice !== "string")
         return error("Tarif sahibi seçimi geçersiz.", 400);
-      const author = await resolveAuthor(db, recipe.author, data.authorChoice);
-      if (!author) return error("Tarif sahibini tekrar seç.", 400);
-      change = await saveRecipe(db, id, recipe, author);
+      const keepPhoto = Boolean(id && data.keepPhoto === true);
+      change = await saveRecipe(db, id, recipe, data.authorChoice, revision, keepPhoto);
+      if (change && (keepPhoto || (light && recipe.photo))) {
+        change.recipe.photo = "/photo/" + change.recipe.id + "/" + change.recipe.revision;
+      }
+      if (change === null) return error("Tarif sahibini tekrar seç.", 400);
       break;
     }
     case "react": {
-      const row = await db
-        .prepare("UPDATE kitchen SET fav = 1 - fav WHERE id = ? RETURNING fav")
-        .bind(id)
-        .first();
+      if (favorite !== undefined && typeof favorite !== "boolean")
+        return error("Favori seçimi geçersiz.", 400);
+      // Older clients only send an id and expect a toggle.
+      const row = await db.prepare(
+        "UPDATE kitchen SET fav = COALESCE(?, 1 - fav) WHERE id = ? RETURNING fav"
+      ).bind(favorite === undefined ? null : Number(favorite), id).first();
       if (row) change = { id, fav: Boolean(row.fav) };
       break;
     }
-    case "delete": {
-      const row = await db
-        .prepare("DELETE FROM kitchen WHERE id = ? RETURNING id")
-        .bind(id)
-        .first();
-      if (row) change = { deleted: id };
+    case "delete":
+      change = await recycle(db, id, revision);
       break;
-    }
+    case "restore":
+      if (!await recover(db, id, token))
+        return error("Tarif geri alınamadı. Süre dolmuş veya kayıt değişmiş olabilir.", 409);
+      return listRecipes(db, light === true);
     default:
       return error("Bilinmeyen işlem.", 400);
   }
+  if (!change && revision !== null) return error("Tarif değişmiş veya silinmiş. Sayfayı yenile.", 409);
   if (!change) return error("Tarif bulunamadı. Sayfayı yenile.", 404);
   // Older tabs still expect a full snapshot after a write.
   return delta === true ? json(change) : listRecipes(db);
 }
 
 export default {
+  async scheduled(event, env) {
+    await env.DB.prepare("DELETE FROM recipe_trash WHERE expires <= unixepoch()").run();
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = pagePath(url.pathname);
+    const photo = /^\/photo\/(\d+)\/(\d+)$/.exec(path);
+    if (request.method === "GET" && photo) return servePhoto(env.DB, Number(photo[1]), Number(photo[2]));
     if (request.method === "GET" && Object.hasOwn(files, path)) {
       const [type, body, etag] = files[path];
       const assetHeaders = {

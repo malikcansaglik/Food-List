@@ -6,7 +6,7 @@
   },
   "scripts": {
     "build": "node cloud/public.cjs",
-    "test": "node cloud/public.cjs && node cloud/public-test.mjs",
+    "test": "node tools.mjs test",
     "dev": "node tools.mjs dev",
     "deploy": "node tools.mjs deploy"
   },

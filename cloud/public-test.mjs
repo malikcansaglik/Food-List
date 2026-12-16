@@ -3,11 +3,13 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { localDatabase } from "./local-db.mjs";
-import worker, { maxBytes, backfillAuthors } from "./public-worker.mjs";
+import worker from "./public-worker.mjs";
+import { maxBytes, backfillAuthors } from "./public-api.mjs";
 const db = new DatabaseSync(":memory:");
 db.exec(readFileSync(new URL("./public-schema.sql", import.meta.url), "utf8"));
 db.exec(readFileSync(new URL("./001-authors.sql", import.meta.url), "utf8"));
 db.exec(readFileSync(new URL("./002-author-cleanup.sql", import.meta.url), "utf8"));
+db.exec(readFileSync(new URL("./003-recovery.sql", import.meta.url), "utf8"));
 const queries = [];
 const env = { DB: localDatabase(db, (sql) => queries.push(sql)) };
 const origin = "https://example.org";
@@ -59,8 +61,8 @@ assert.equal(
 );
 assert.equal((await (await send({ a: "delete", id })).json()).deleted, id);
 assert.equal((await send({ a: "delete", id })).status, 404);
-assert.equal(queries.length, 7);
-assert(!queries.some((q) => q.includes("FROM kitchen k")));
+assert.equal(queries.length, 9);
+assert(!queries.some((q) => q.includes("ORDER BY k.id DESC")));
 queries.length = 0;
 const legacy = await (await send({ a: "save", data, delta: false })).json();
 assert.equal(legacy.recipes.length, 1);
@@ -101,7 +103,19 @@ assert.equal((await send({ a: "save", data: { ...data, authorChoice: "missing" }
 for (const item of [first, other, repeat]) await send({ a: "delete", id: item.id });
 const authorCount = () => db.prepare("SELECT count(*) AS n FROM authors").get().n;
 assert.equal(authorCount(), 0);
+// A deleted recipe cannot be edited into an orphaned author.
+assert.equal((await send({ a: "save", id: 99999, data })).status, 404);
+assert.equal(authorCount(), 0);
+db.exec("CREATE TRIGGER fail_save BEFORE INSERT ON kitchen BEGIN SELECT RAISE(ABORT, 'test'); END");
+assert.equal((await send({ a: "save", data })).status, 500);
+assert.equal(authorCount(), 0);
+db.exec("DROP TRIGGER fail_save");
 const shared = await saveAs("");
+for (const favorite of [true, true, false, false]) {
+  const result = await send({ a: "react", id: shared.id, favorite });
+  assert.equal((await result.json()).fav, favorite);
+}
+assert.equal((await send({ a: "react", id: shared.id, favorite: "false" })).status, 400);
 const sibling = await saveAs(shared.authorSlug);
 await send({ a: "delete", id: shared.id });
 assert.equal(authorCount(), 1);
@@ -109,6 +123,7 @@ const moved = await send({
   a: "save", id: sibling.id, data: { ...data, author: "Yeni kişi" },
 });
 assert.equal(moved.status, 200);
+assert.equal((await moved.json()).recipe.authorSlug, "yeni-kisi");
 assert.equal(authorCount(), 1);
 assert.equal(db.prepare("SELECT name FROM authors").get().name, "Yeni kişi");
 await send({ a: "delete", id: sibling.id });
@@ -116,6 +131,31 @@ assert.equal(authorCount(), 0);
 const restored = await saveAs("");
 assert.equal(restored.authorSlug, first.authorSlug);
 await send({ a: "delete", id: restored.id });
+queries.length = 0;
+const photo = "data:image/png;base64,AQID";
+const saved = (await (await send({ a: "save", light: true,
+  data: { ...data, cat: "  çORBA ", photo } })).json()).recipe;
+assert.equal(saved.cat, "Çorba");
+const image = await worker.fetch(new Request(origin + saved.photo), env);
+assert.deepEqual([...new Uint8Array(await image.arrayBuffer())], [1, 2, 3]);
+const editRequest = { a: "save", id: saved.id, revision: saved.revision,
+  data: { ...data, keepPhoto: true } };
+assert.equal((await send(editRequest)).status, 200);
+assert.equal((await send(editRequest)).status, 409);
+assert.equal((await send({ a: "delete", id: saved.id, revision: 1 })).status, 409);
+const recycle = async () => (await send({ a: "delete", id: saved.id })).json();
+const trash = await recycle();
+const restore = token => send({ a: "restore", id: saved.id, token });
+assert.equal((await restore(crypto.randomUUID())).status, 409);
+const recovered = (await (await restore(trash.token)).json()).recipes[0];
+assert.equal(recovered.photo, photo);
+assert.equal(recovered.id, saved.id);
+assert.equal((await restore(trash.token)).status, 409);
+const expired = await recycle();
+db.exec("UPDATE recipe_trash SET expires=0");
+assert.equal((await restore(expired.token)).status, 409);
+await worker.scheduled({}, env);
+assert.equal(db.prepare("SELECT count(*) AS n FROM recipe_trash").get().n, 0);
 queries.length = 0;
 console.log("API PASS");
 if (process.argv.includes("--ui")) {
@@ -144,6 +184,12 @@ if (process.argv.includes("--ui")) {
     await page.goto(origin);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).first().click();
+    const grams = await page.evaluate(() => {
+      const recipe = { ing: [["Nar ekşisi", "50", "g"]] };
+      const profile = profileFor(recipe);
+      return [calculateNutrition(profile.items).sums[0], gramProfile({ ing: [["Nar ekşisi", "1", "kaşık"]] })];
+    });
+    assert.deepEqual(grams, [154, null]);
     await click("+ Tarif ekle");
     const fill = (name, value) => page.fill('[name="' + name + '"]', value);
     await fill("title", data.title);
@@ -177,7 +223,7 @@ if (process.argv.includes("--ui")) {
     await click("Kaydet");
     await page.getByText("Yeni tarif", { exact: true }).waitFor();
     await page.fill(".search", "su");
-    assert.equal(queries.filter((q) => q.includes("FROM kitchen k")).length, 1);
+    assert.equal(queries.filter((q) => q.includes("ORDER BY k.id DESC")).length, 1);
     await page.locator("article .byline").click();
     const profile = origin + "/tarif-sahibi/gizem-nur-tulu";
     assert.equal(page.url(), profile);
@@ -198,6 +244,10 @@ if (process.argv.includes("--ui")) {
     await page.goto(profile);
     await page.waitForURL(origin + "/");
     await page.locator("#toast").waitFor();
+    await click("Çöp kutusu");
+    await click("Geri yükle");
+    await page.locator("article").waitFor();
+    assert.equal(await page.locator("article h3").innerText(), "Yeni tarif");
     assert.deepEqual(errors, []);
     console.log("UI PASS");
   } finally {

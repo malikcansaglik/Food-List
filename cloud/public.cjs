@@ -5,6 +5,8 @@ const read = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
 const files = {};
 for (const [url, file, type] of [
   ["/", "index.html", "text/html"],
+  ["/nutrition.js", "nutrition.js", "text/javascript"],
+  ["/recipe-tools.js", "recipe-tools.js", "text/javascript"],
   ["/app.js", "app.js", "text/javascript"],
   ["/style.css", "style.css", "text/css"],
 ]) {
@@ -13,6 +15,8 @@ for (const [url, file, type] of [
   const hash = createHash("sha256").update(body).digest("hex");
   files[url] = [type, body, '"' + hash + '"'];
 }
+// Local helpers are not Worker entry points.
+const api = read("public-api.mjs").replace(/^export (?=(?:const|function|async function) )/gm, "");
 const bundle =
-  "const files=" + JSON.stringify(files) + "\n" + read("public-api.mjs");
+  "const files=" + JSON.stringify(files) + "\n" + api;
 fs.writeFileSync(path.join(__dirname, "public-worker.mjs"), bundle);

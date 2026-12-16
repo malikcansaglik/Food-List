@@ -2,7 +2,8 @@ import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { localDatabase } from "./cloud/local-db.mjs";
-import worker, { maxBytes, pagePath, backfillAuthors } from "./cloud/public-worker.mjs";
+import worker from "./cloud/public-worker.mjs";
+import { maxBytes, pagePath, backfillAuthors } from "./cloud/public-api.mjs";
 mkdirSync(".local", { recursive: true });
 const db = new DatabaseSync(".local/preview.sqlite");
 if (
@@ -36,6 +37,8 @@ if (!db.prepare("PRAGMA table_info(kitchen)").all().some((col) => col.name === "
   }
 }
 db.exec(readFileSync("cloud/002-author-cleanup.sql", "utf8"));
+if (!db.prepare("PRAGMA table_info(kitchen)").all().some(c => c.name === "revision"))
+  db.exec("BEGIN;" + readFileSync("cloud/003-recovery.sql", "utf8") + "COMMIT;");
 const host = "127.0.0.1:4388";
 const origin = "http://" + host;
 const files = {
@@ -43,6 +46,8 @@ const files = {
   "/media/ramen.mp4": ["assets/media/ramen.mp4", "video/mp4"],
   "/": ["index.html", "text/html"],
   "/style.css": ["style.css", "text/css"],
+  "/nutrition.js": ["nutrition.js", "text/javascript"],
+  "/recipe-tools.js": ["recipe-tools.js", "text/javascript"],
   "/app.js": ["app.js", "text/javascript"],
 };
 createServer(async (req, res) => {
@@ -61,6 +66,11 @@ createServer(async (req, res) => {
         "Cache-Control": "no-store",
       });
       return res.end(readFileSync(file));
+    }
+    if (req.method === "GET" && path.startsWith("/photo/")) {
+      const image = await worker.fetch(new Request(origin + path), { DB });
+      res.writeHead(image.status, Object.fromEntries(image.headers));
+      return res.end(Buffer.from(await image.arrayBuffer()));
     }
     if (req.method !== "POST" || path !== "/") {
       res.writeHead(404).end();

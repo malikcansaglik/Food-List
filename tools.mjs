@@ -24,6 +24,7 @@ const cf = (args, read = false) =>
 function build() {
   run(["cloud/public.cjs"]);
   run(["cloud/public-test.mjs"]);
+  run(["cloud/d1-test.mjs"]);
 }
 function deploy() {
   if (!/^[a-f0-9]{32}$/i.test(accountId))
@@ -40,12 +41,17 @@ function deploy() {
   ], true));
   if (verification?.results?.[0]?.missing !== 0)
     throw Error("Tarif sahibi geçişi eksik. Yayın durdu.");
+  const schema = JSON.parse(cf(["d1", "execute", dbName, "--remote", "--json",
+    "--command", "SELECT revision FROM kitchen UNION ALL SELECT revision FROM recipe_trash LIMIT 0"], true));
+  if (!schema[0]?.success) throw Error("003-recovery.sql geçişi eksik.");
+  run(["cloud/backup.mjs"]);
   const config = {
     name: "yemek-listem",
     account_id: accountId,
     main: "cloud/public-worker.mjs",
     compatibility_date: "2025-12-01",
     workers_dev: true,
+    triggers: { crons: ["15 1 * * *"] },
     assets: { directory: "./assets" },
     keep_vars: true,
     d1_databases: [
