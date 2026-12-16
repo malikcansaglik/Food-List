@@ -33,7 +33,7 @@ async function post(payload, status = 200) {
 
 try {
   const db = await runtime.getD1Database("DB");
-  for (const name of ["public-schema", "001-authors", "002-author-cleanup", "003-recovery", "004-members"]) {
+  for (const name of ["public-schema", "001-authors", "002-author-cleanup", "003-recovery", "004-members", "005-recipes"]) {
     const sql = readFileSync("cloud/" + name + ".sql", "utf8").replace(/^--.*$/gm, "");
     // Trigger bodies contain their own semicolons.
     const separator = /;(?=\s*(?:CREATE|ALTER|DROP|$))/;
@@ -84,9 +84,12 @@ try {
   assert.equal(member.recipes[0].fav, false);
   await post({a:"delete",id:photoId,revision:2},403);
   await post({a:"save",id:photoId,revision:2,data},403);
-  const mine = await post({a:"save",data:{...data,author:"Someone else",authorChoice:"+"}});
+  const requestId = crypto.randomUUID();
+  const mine = await post({a:"save",requestId,data:{...data,author:"Someone else",authorChoice:"+"}});
   assert.equal(mine.recipe.authorSlug,member.user.slug);
   assert.equal(mine.recipe.author,member.user.name);
+  await post({a:"save",requestId,data},409);
+  await post({a:"react",id:mine.recipe.id,favorite:true});
   const own = {id:mine.recipe.id, revision:1};
   await post({a:"save",...own,data});
   const removed = await post({a:"delete",id:own.id,revision:2});
@@ -95,7 +98,11 @@ try {
   const trash = (await post({a:"trash"})).items;
   assert.equal(trash.length, 1);
   assert.equal(trash[0].token, removed.token);
-  await post({a:"restore",id:own.id,token:trash[0].token});
+  const memberState = await post({a:"restore",id:own.id,token:trash[0].token});
+  const restoredMine = memberState.recipes.find(r=>r.id===own.id);
+  assert.equal(restoredMine.fav,true);
+  assert.equal(restoredMine.authorSlug,member.user.slug);
+  assert.equal(restoredMine.canEdit,true);
   assert.equal((await post({a:"trash"})).items.length, 0);
   const pref = { a: "preference", account: member.user.id, setting: "palette", value: "sage" };
   await post(pref);

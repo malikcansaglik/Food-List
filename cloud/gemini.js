@@ -94,26 +94,76 @@ function applyGemini(recipe, result, missing, autoSteps) {
   }
 }
 
-async function enrichRecipe(db, user, key, recipe, previous, autoSteps) {
+// Cache only normalized nutrient data per 100 g. Never reuse a guessed serving weight.
+async function cachedFoods(db, recipe, missing) {
+  const keys = new Map();
+  for (const i of missing) {
+    const [name, quantity, unit] = recipe.ing[i];
+    const grams = ingredientGrams(null, quantity, unit);
+    if (!Number.isFinite(grams) || grams <= 0 || foodsByName.has(foodKey(name))) continue;
+    keys.set(i, await hash(foodKey(name)));
+  }
+  if (keys.size) {
+    const { results } = await db.prepare("SELECT key,nutrients FROM food_cache WHERE expires>unixepoch() AND key IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify([...keys.values()])).all();
+    const hits = new Map(results.map(row => [row.key, JSON.parse(row.nutrients)]));
+    for (const [i, key] of keys) {
+      const nutrients = hits.get(key);
+      if (!nutrients) continue;
+      const [, q, u] = recipe.ing[i];
+      const estimate = [ingredientGrams(null, q, u), ...nutrients];
+      if (!validEstimate(estimate)) continue;
+      (recipe.estimates ??= {})[i] = estimate;
+      missing.delete(i);
+    }
+  }
+  return keys;
+}
+
+async function enrichRecipe(db, user, key, recipe, previous, autoSteps, retry) {
   const { title, steps, ing } = recipe;
-  const sameIngredients = previous && JSON.stringify(previous.ing) === JSON.stringify(ing);
-  if (sameIngredients && previous.estimates) recipe.estimates = previous.estimates;
-  if (sameIngredients && previous.title === title &&
-      JSON.stringify(previous.steps) === JSON.stringify(steps)) return;
-  if (!key) return "Gemini yapılandırılmadı. Yerel hesap kullanıldı.";
-  const missing = new Set();
-  ing.forEach((row, i) => {
-    if (!localIngredient(row) && !recipe.estimates?.[i] && row[1]) missing.add(i);
-  });
-  const payload = JSON.stringify({ title, steps, ing, missing: [...missing] });
-  if (payload.length > 6000 || ing.length > 50)
+  const sameText = previous?.title === title && JSON.stringify(previous.steps) === JSON.stringify(steps);
+  if (!retry && sameText && JSON.stringify(previous.ing) === JSON.stringify(ing)) return;
+  const plan = nutritionPlan(recipe);
+  const missing = new Set((plan.missing || []).filter(i => ing[i][1]));
+  const needsEditing = !sameText && autoSteps && steps.some(s => !/[.!?]$/.test(s) || /\s{2,}/.test(s));
+  const incomplete = "Bazı malzemeler hesaplanamadı. Miktar ve birimleri kontrol et.";
+  if (ing.length > 50 || JSON.stringify([title, steps, ing]).length > 6000)
     return "Metin Gemini için fazla uzun. Yerel hesap kullanıldı.";
   try {
+    const keys = await cachedFoods(db, recipe, missing);
+    if (!missing.size && !needsEditing) return nutritionPlan(recipe).missing?.length ? incomplete : undefined;
+    if (!key) return "Gemini yapılandırılmadı. Yerel hesap kullanıldı.";
     if (await countAttempts(db, "recipe-ai:" + user.id) > 10) return "Gemini istek sınırına ulaşıldı. Yerel hesap kullanıldı.";
-    applyGemini(recipe, await requestGemini(key, payload), missing, autoSteps);
-    if (ing.some((row, i) => !localIngredient(row) && !recipe.estimates?.[i]))
-      return "Bazı malzemeler hesaplanamadı. Miktarları ve birimleri kontrol et.";
+    const budget = await db.prepare(`INSERT INTO auth_limits VALUES (?,1,unixepoch()+86400)
+      ON CONFLICT(bucket) DO UPDATE SET attempts=attempts+1 RETURNING attempts`)
+      .bind("gemini:" + Math.floor(Date.now()/86400000)).first();
+    if (budget.attempts > 100) return "Günlük Gemini sınırına ulaşıldı. Yerel hesap kullanıldı.";
+    const indexes = needsEditing ? ing.map((_, i) => i) : [...missing];
+    const payload = JSON.stringify({
+      title: needsEditing ? title : "", steps: needsEditing ? steps : [],
+      ing: indexes.map(i => ing[i]), missing: indexes.flatMap((i, j) => missing.has(i) ? [j] : []),
+    });
+    const result = await requestGemini(key, payload);
+    if (!needsEditing) {
+      if (!Array.isArray(result.estimates)) throw Error("Invalid estimates");
+      result.title = title;
+      result.steps = steps;
+      result.names = ing.map(row => row[0]);
+      result.estimates = result.estimates.filter(Array.isArray).map(([i, ...v]) => [indexes[i], ...v]);
+    }
+    applyGemini(recipe, result, missing, autoSteps);
+    const fresh = [];
+    for (const i of missing) {
+      const values = recipe.estimates?.[i];
+      if (keys.has(i) && values?.length === 5)
+        fresh.push({key: keys.get(i), nutrients: values.slice(1)});
+    }
+    if (fresh.length) await db.prepare(`INSERT OR IGNORE INTO food_cache
+      SELECT json_extract(value,'$.key'),json_extract(value,'$.nutrients'),unixepoch()+2592000
+      FROM json_each(?)`).bind(JSON.stringify(fresh)).run();
+    if (nutritionPlan(recipe).missing?.length) return incomplete;
   } catch {
-    return "Gemini yanıtı alınamadı. Tarif yerel biçimiyle saklandı.";
+    return "Gemini işlemi tamamlanamadı. Mevcut bilgiler korundu.";
   }
 }

@@ -4,7 +4,7 @@ Türkçe ve kısa yanıt ver. Önce `git status -sb` ile çalışma alanını ko
 
 ## Proje haritası
 
-- Arayüz ve hesap için `index.html`, `style.css`, `app.js`, `account.js`.
+- Arayüz ve hesap için `index.html`, `style.css`, `app.js`, `recipe-editor.js`, `account.js`.
 - Tarif, porsiyon ve besin hesabı için `recipe-tools.js`, `food.js`, `nutrition.js`.
 - Worker, yetki ve Gemini için `cloud/public-api.mjs`, `cloud/auth.js`, `cloud/gemini.js`. `cloud/public-worker.mjs` derleme çıktısıdır.
 

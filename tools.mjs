@@ -44,6 +44,7 @@ function deploy() {
   const schema = JSON.parse(cf(["d1", "execute", dbName, "--remote", "--json",
     "--command", "SELECT member_id FROM authors UNION ALL SELECT revision FROM kitchen UNION ALL SELECT revision FROM recipe_trash LIMIT 0"], true));
   if (!schema[0]?.success) throw Error("004-members.sql geçişi eksik.");
+  cf(["d1","execute",dbName,"--remote","--json","--command","SELECT request_key FROM recipe_requests UNION ALL SELECT key FROM food_cache LIMIT 0"], true);
   run(["cloud/require-backup.mjs"]);
   const config = {
     name: "yemek-listem",

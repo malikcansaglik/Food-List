@@ -1280,3 +1280,48 @@ dialog h2[tabindex="-1"]:focus { outline: none; }
 .prep #weights { margin-top: 12px; }
 .prep summary, #energyTotal { color: var(--accent); font-weight: 700; }
 .prep summary { cursor: pointer; }
+
+.portionButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.portionButtons button { flex: 1 1 125px; font-size: 14px; padding: 8px; min-height: 44px; }
+#portionStatus:not(:empty), #draftHint:not(:empty) {
+  display: block;
+  margin-block: 8px;
+  color: var(--accent);
+}
+.missingFood {
+  border-inline-start: 3px solid var(--accent);
+  background: var(--soft);
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#stepPreview { padding-inline-start: 24px; overflow-wrap: anywhere; }
+#stepPreview li + li { margin-top: 6px; }
+.prepItems strong {
+  flex: 0 0 auto;
+  max-width: 46%;
+  overflow-wrap: anywhere;
+}
+.prepItems span { min-width: 0; overflow-wrap: anywhere; }
+.prep > small, #draftHint, form > small, .prep > .muted {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.portionPicker button { min-height: 42px; }
+@media (max-width: 430px) {
+  .portionPicker { gap: 5px; }
+  .portionPicker #people { width: 62px; }
+  .portionPicker strong { font-size: 14px; }
+  .portionButtons button { font-size: 13px; padding-inline: 4px; }
+}
+
+.recipeLink { color: inherit; text-decoration: none; }
+.recipeLink:hover, .recipeLink:focus-visible { text-decoration: underline; }

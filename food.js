@@ -206,16 +206,28 @@ for (const [name, key] of Object.entries({
   yogurt: 1116, sut: 171265, yumurta: 1123, hardal: 2046,
 })) foodsByName.set(name, String(key));
 
-function ingredientGrams(key, quantity, unit) {
-  const match = foodKey(quantity).replace(",", ".").match(
-    /^(yarim|ceyrek|(?:\d+ )?\d+\/\d+|\d+(?:\.\d+)?)\s*([a-z ]*)$/,
-  );
-  if (!match || (match[2] && unit.trim())) return NaN;
-  const amount = match[1].replace("yarim", "0.5").replace("ceyrek", "0.25");
-  const count = amount.split(" ").reduce((sum, part) => {
+function parseAmount(value) {
+  const input = foodKey(value).replace(/^yaklasik /, "")
+    .replaceAll("bir bucuk", "1.5").replaceAll("uc bucuk", "3.5")
+    .replaceAll("yarim", "0.5").replaceAll("ceyrek", "0.25")
+    .replace(/\biki\b/g, "2").replace(/\bdort\b/g, "4").replaceAll(",", ".");
+  if (!/^(?:\d+ )?\d+\/\d+$|^\d+(?:\.\d+)?$/.test(input)) return NaN;
+  return input.split(" ").reduce((sum, part) => {
     const [n, d = 1] = part.split("/");
     return sum + n / d;
   }, 0);
+}
+
+function splitMeasure(quantity, unit) {
+  const value = quantity.trim();
+  if (unit.trim()) return [value, unit.trim()];
+  const match = value.match(/^((?:\d+ )?\d+\/\d+|\d+(?:[.,]\d+)?|yarım|çeyrek|bir buçuk)\s*([\p{L} ]+)$/iu);
+  return match && !/^\s*ila /iu.test(match[2]) ? [match[1], match[2].trim()] : [value, ""];
+}
+
+function ingredientGrams(key, quantity, unit) {
+  const [amount, measure] = splitMeasure(quantity, unit);
+  const count = parseAmount(amount);
   const w = foodWeights[key] || {};
   const ml = w.cup / 240 || w.spoon / 15 || w.tsp / 5;
   const factor = {
@@ -224,12 +236,321 @@ function ingredientGrams(key, quantity, unit) {
     "cay kasigi": w.tsp || ml * 5, "tatli kasigi": ml * 10,
     "yemek kasigi": w.spoon || ml * 15,
     "": w.piece, adet: w.piece, tane: w.piece, dis: w.clove, dilim: w.slice,
-  }[match[2] || foodKey(unit)];
+  }[foodKey(measure)];
   return count * factor;
 }
 
 function localIngredient([name, quantity, unit]) {
-  const key = foodsByName.get(foodKey(name));
+  const key = foodsByName.get(foodKey(name).replace(/\s*\(istege bagli\)$/, ''));
   const grams = ingredientGrams(key, quantity, unit);
   return key && Number.isFinite(grams) && grams > 0 ? [key, grams] : null;
+}
+
+// Ingredient fingerprint -> servings and food weights in grams.
+const profiles = {
+  701583294: {
+    method:
+      "Risoni için kuru makarnanın besin değerlerini kullandık. Sosu %19 yağlı krema, tereyağı ve parmesanla hesapladık.",
+    servings: 4,
+    items: [
+      [4, 165],
+      [1001, 14],
+      [170857, 200],
+      [1033, 35],
+    ],
+  },
+  733113244: {
+    method:
+      "Kuzu böbreğinin çiğ ağırlığını kullandık. Arpacık soğan, sarımsak ve biberlerle birlikte iki tür yağı da hesaba kattık.",
+    servings: 3,
+    items: [
+      [174354, 500],
+      [11677, 140],
+      [11215, 10],
+      [11821, 100],
+      [11333, 50],
+      [4053, 27],
+      [1001, 9],
+    ],
+  },
+  1096192158: {
+    ingredientIndexes: [0, 1, 2, 3, null, 5, 6, 7],
+    method:
+      "Domates ve salçanın yanında çorbayı koyulaştıran un, tereyağı, tam yağlı süt ve %19 yağlı kremayı hesaba kattık.",
+    servings: 6,
+    items: [
+      [11529, 615],
+      [20081, 16],
+      [1001, 25],
+      [11546, 16],
+      [171563, 10],
+      [171265, 206],
+      [170857, 100],
+      [19335, 2],
+    ],
+  },
+  1282297174: {
+    ingredientIndexes: [1, 2, null, 3],
+    method:
+      "Ravioliyi peynir dolgulu kabul ettik. Ceviz, tereyağı ve kırmızı biberi ayrıca hesapladık. Farklı bir iç harç sonucu değiştirebilir.",
+    servings: 2,
+    items: [
+      [3, 300],
+      [1001, 30],
+      [12155, 30],
+      [2028, 1],
+    ],
+  },
+  1392081258: {
+    ingredientIndexes: [1, 2, 3, 4, null, 5],
+    method:
+      "Peynirli raviolinin üzerine domates, taze fesleğen, sarımsak, zeytinyağı ve tereyağıyla hazırlanan sosun değerlerini ekledik.",
+    servings: 2,
+    items: [
+      [3, 300],
+      [11529, 300],
+      [4053, 14],
+      [11215, 6],
+      [2044, 6],
+      [1001, 5],
+    ],
+  },
+  1494413355: {
+    method:
+      "Levrek için çiğ fileto ağırlığını kullandık. Mühürleme yağını ve limonlu krema sosundaki tereyağını da hesaba kattık.",
+    servings: 2,
+    items: [
+      [175142, 350],
+      [4053, 14],
+      [1001, 15],
+      [11215, 6],
+      [170857, 100],
+      [9152, 20],
+    ],
+  },
+  1727506741: {
+    ingredientIndexes: [0, 1, 2, 3, 4, 5, 6, 7, 8, null, 9],
+    method:
+      "Meyve seçeneği olarak elmayı kullandık. Ceviz ve nar tanelerinin yanı sıra nar ekşili, ballı ve hardallı sosu da ekledik.",
+    servings: 2,
+    items: [
+      [11959, 100],
+      [9286, 80],
+      [11172, 60],
+      [9003, 90],
+      [12155, 25],
+      [4053, 20],
+      [2, 15],
+      [9152, 20],
+      [19296, 7],
+      [2046, 5],
+    ],
+  },
+  2276887176: {
+    method:
+      "Böreklik yufkayı ve çiğ tavuk göğsünü ayrı hesapladık. Sebzeleri, cheddar peynirini ve beşamel için kullanılan süt, un ve tereyağını da ekledik.",
+    servings: 4,
+    items: [
+      [1, 200],
+      [5062, 400],
+      [11260, 150],
+      [11282, 110],
+      [11215, 6],
+      [11821, 100],
+      [11333, 50],
+      [11172, 80],
+      [11546, 16],
+      [1009, 100],
+      [20081, 12],
+      [171265, 412],
+      [1001, 14],
+    ],
+  },
+  2341146825: {
+    ingredientIndexes: [0, null, 2, 1, 3],
+    method:
+      "Patatesi fırına girmeden önceki ağırlığıyla hesapladık. Zeytinyağı, sarımsak ve parmesan da toplama dahil.",
+    servings: 3,
+    items: [
+      [11352, 500],
+      [4053, 27],
+      [11215, 6],
+      [1033, 35],
+    ],
+  },
+  2502830427: {
+    method:
+      "Tavuk ciğerini çiğ ağırlığıyla hesapladık. Sebzelerle birlikte fırın tepsisine eklenen tereyağı ve zeytinyağını da topladık.",
+    servings: 6,
+    items: [
+      [171060, 1000],
+      [11677, 160],
+      [11215, 10],
+      [11821, 100],
+      [11333, 50],
+      [4053, 34],
+      [1001, 14],
+    ],
+  },
+  2704483403: {
+    ingredientIndexes: [0, [3, 4, 5], 1, [6, 7, 8], [9, 10, 11, 12]],
+    method:
+      "Tavuğun kemiksiz ve derisiz kısmını, yumurtalı noodle’ın kuru ağırlığını kullandık. Tavuk suyu, sebzeler, susam ve sos da toplama dahil.",
+    servings: 1,
+    items: [
+      [5096, 120],
+      [169731, 75],
+      [6194, 300],
+      [11216, 5],
+      [11215, 5],
+      [11291, 20],
+      [11109, 40],
+      [11124, 40],
+      [11260, 50],
+      [16123, 30],
+      [1001, 2.5],
+      [12023, 5],
+      [19335, 2],
+    ],
+  },
+  2912978434: {
+    ingredientIndexes: [0, 1, 2, 3, 4, null, 5],
+    method:
+      "Mayonezin yağını hesaplarken ayçiçek yağını esas aldık. Yumurta sarısını, sarımsağı, hardalı, limon suyunu ve Sriracha’yı ayrıca ekledik.",
+    servings: 16,
+    items: [
+      [1125, 17],
+      [11215, 6],
+      [2046, 10],
+      [9152, 10],
+      [171186, 15],
+      [4584, 184],
+    ],
+  },
+  3655569386: {
+    ingredientIndexes: [0, 4, 5, 6, 7, 8, 9, 10],
+    method:
+      "Kıymayı çiğ ve %15 yağlı kabul ettik. Kuru makarnaya kıymalı sosun yanı sıra ceviz ve sarımsaklı yoğurdu ekledik.",
+    servings: 4,
+    items: [
+      [171796, 275],
+      [168927, 320],
+      [1116, 200],
+      [11215, 6],
+      [11282, 110],
+      [11124, 50],
+      [12155, 45],
+      [11546, 16],
+      [11529, 200],
+      [172239, 2],
+      [4053, 27],
+    ],
+  },
+  3902125067: {
+    ingredientIndexes: [0, 1, 2, 3, null, 4],
+    method:
+      "Tavuk göğsünü çiğ ağırlığıyla hesapladık. Vişne, bal, soya sosu ve zeytinyağının tamamını sosa dahil ettik.",
+    servings: 2,
+    items: [
+      [5062, 350],
+      [173954, 150],
+      [19296, 42],
+      [16123, 56],
+      [4053, 14],
+    ],
+  },
+  4236759574: {
+    method:
+      "Ton balığının süzülmüş ağırlığını, makarnanın kuru ağırlığını kullandık. Yoğurtlu sosu, kapariyi ve diğer sosları da toplama ekledik.",
+    servings: 2,
+    items: [
+      [15121, 125],
+      [168927, 50],
+      [1116, 80],
+      [11206, 165],
+      [170110, 80],
+      [11172, 45],
+      [2046, 8],
+      [2054, 13],
+      [16123, 5],
+      [6168, 2.5],
+    ],
+  },
+};
+function signature(r) {
+  let h = 2166136261;
+  for (const c of JSON.stringify([r.title, r.ing]))
+    h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+
+
+// Only the server assigns references to curated ingredients. Never trust form metadata.
+function curatedSource(recipe) {
+  const id = recipe.source?.id ?? signature({ ing: recipe.ing });
+  if (!profiles[id]) return null;
+  return recipe.source || { id, rows: recipe.ing.map((_, i) => i) };
+}
+
+function ingredientIdentity([name, quantity, unit]) {
+  return JSON.stringify([foodKey(name).replace(/\s*\(istege bagli\)$/, ""), foodKey(quantity), foodKey(unit)]);
+}
+
+function carryIngredients(recipe, previous) {
+  const source = curatedSource(previous || recipe);
+  recipe.serv ||= String(profiles[source?.id]?.servings || 1);
+  if (!previous || !source && !previous.estimates) return;
+  const positions = new Map();
+  previous.ing.forEach((row, i) => {
+    const key = ingredientIdentity(row);
+    if (!positions.has(key)) positions.set(key, []);
+    positions.get(key).push(i);
+  });
+  const rows = recipe.ing.map((row, i) => {
+    const old = positions.get(ingredientIdentity(row))?.shift();
+    if (previous.estimates?.[old]) (recipe.estimates ??= {})[i] = previous.estimates[old];
+    return source?.rows[old] ?? null;
+  });
+  if (source && rows.some(i => i != null)) recipe.source = { id: source.id, rows };
+}
+
+function nutritionPlan(recipe) {
+  const source = curatedSource(recipe);
+  const original = profiles[source?.id];
+  if (original && !recipe.source) return original;
+  const items = [], missing = [], ingredientIndexes = [];
+  const add = item => items.push(item) - 1;
+  let estimated = false;
+  const indexFor = i => original.ingredientIndexes ? original.ingredientIndexes[i] : i;
+  if (original) {
+    // Some older dishes include a base ingredient only in the nutrition profile.
+    const mapped = new Set((original.ingredientIndexes || original.items.map((_, i) => i)).flat());
+    original.items.forEach((item, i) => { if (!mapped.has(i)) add(item); });
+  }
+  for (const [i, row] of recipe.ing.entries()) {
+    const old = source?.rows[i];
+    if (old != null) {
+      const index = indexFor(old);
+      const copy = j => add(original.items[j]);
+      ingredientIndexes.push(index == null || !Array.isArray(index) && !original.items[index]
+        ? null : Array.isArray(index) ? index.map(copy) : copy(index));
+      continue;
+    }
+    let item = localIngredient(row);
+    if (!item && recipe.estimates?.[i]) {
+      const [grams, ...values] = recipe.estimates[i];
+      const key = foodsByName.get(foodKey(row[0]));
+      item = [key || [row[0] + " (Gemini)", ...values], grams];
+      estimated = true;
+    }
+    if (!item && !zeroEnergy(row)) missing.push(i);
+    ingredientIndexes.push(item ? add(item) : null);
+  }
+  return { items, ingredientIndexes, missing, estimated, automatic: true,
+    servings: Number(recipe.serv) || original?.servings || 1,
+    method: "Ev ölçüleri malzemeye göre yaklaşık grama çevrilir. Su bardağı 200 ml, yemek kaşığı 15 ml, tatlı kaşığı 10 ml, çay kaşığı 5 ml kabul edilir." };
+}
+
+function zeroEnergy([name]) {
+  return ["tuz", "su", "sicak su", "soguk su"].includes(foodKey(name));
 }

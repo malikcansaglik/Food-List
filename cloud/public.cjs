@@ -8,6 +8,7 @@ for (const [url, file, type] of [
   ["/food.js", "food.js", "text/javascript"],
   ["/nutrition.js", "nutrition.js", "text/javascript"],
   ["/recipe-tools.js", "recipe-tools.js", "text/javascript"],
+  ["/recipe-editor.js", "recipe-editor.js", "text/javascript"],
   ["/account.js", "account.js", "text/javascript"],
   ["/app.js", "app.js", "text/javascript"],
   ["/style.css", "style.css", "text/css"],
@@ -20,5 +21,5 @@ for (const [url, file, type] of [
 // Local helpers are not Worker entry points.
 const api = read("public-api.mjs").replace(/^export (?=(?:const|function|async function) )/gm, "");
 const bundle =
-  "const files=" + JSON.stringify(files) + "\n" + [read("auth.js"), read("../food.js"), read("gemini.js"), api].join("\n");
+  "const files=" + JSON.stringify(files) + "\n" + [read("auth.js"), read("../food.js"), read("gemini.js"), read("seo.js"), api].join("\n");
 fs.writeFileSync(path.join(__dirname, "public-worker.mjs"), bundle);

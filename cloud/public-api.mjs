@@ -108,12 +108,19 @@ async function recover(db, id, token) {
   if (typeof token !== "string" || token.length !== 36) return false;
   const [, restored] = await db.batch([
     db.prepare(`INSERT OR IGNORE INTO authors(name,name_key,slug)
-      SELECT name,name_key,slug FROM recipe_trash
-      WHERE id=? AND token=? AND expires>unixepoch()`).bind(id, token),
+      SELECT t.name,t.name_key,
+        CASE WHEN EXISTS(SELECT 1 FROM authors WHERE slug=t.slug)
+          THEN t.slug || '-' || substr(t.token,1,12) ELSE t.slug END
+      FROM recipe_trash t WHERE t.id=? AND t.token=? AND t.expires>unixepoch()
+        AND t.member_id IS NULL AND NOT EXISTS (
+          SELECT 1 FROM authors a WHERE a.slug=t.slug AND a.name=t.name AND a.member_id IS NULL
+            AND a.name_key IS t.name_key)`).bind(id, token),
     db.prepare(`INSERT INTO kitchen(id,data,fav,author_id,revision)
       SELECT t.id,t.data,t.fav,a.id,t.revision+1 FROM recipe_trash t
-      JOIN authors a ON a.slug=t.slug AND a.name_key IS t.name_key
-        AND (a.name_key IS NOT NULL OR a.name=t.name)
+      JOIN authors a ON a.member_id IS t.member_id AND (
+        t.member_id IS NOT NULL OR a.name_key=t.name_key OR
+        (t.name_key IS NULL AND a.name_key IS NULL AND a.name=t.name
+          AND a.slug IN (t.slug,t.slug || '-' || substr(t.token,1,12))))
       WHERE t.id=? AND t.token=? AND t.expires>unixepoch() RETURNING id`).bind(id, token),
     db.prepare(`DELETE FROM recipe_trash WHERE token=? AND id=?
       AND EXISTS(SELECT 1 FROM kitchen WHERE id=?)`).bind(token, id, id),
@@ -142,16 +149,27 @@ function recipeFromRow(row) {
   return { ...recipe, cat: categoryName(recipe.cat), revision: row.revision, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav) };
 }
 
-async function listRecipes(db, user, light = false) {
+async function listRecipes(db, user, light = false, compact = false) {
   const fields = light ? `json_remove(k.data, '$.photo') AS data, length(json_extract(k.data, '$.photo')) AS hasPhoto` : "k.data";
   const { results } = await db
     .prepare(`SELECT k.id, ${fields}, k.revision, CASE WHEN ? THEN k.fav ELSE EXISTS(SELECT 1 FROM stars WHERE member_id=? AND recipe_id=k.id) END AS fav, a.name, a.slug, a.member_id
       FROM kitchen k JOIN authors a ON a.id = k.author_id ORDER BY k.id DESC`)
     .bind(user?.admin ?? 0, user?.id ?? null).all();
-  return json({ recipes: results.map(row => ({ ...recipeFromRow(row), canEdit: Boolean(user && (user.admin || row.member_id === user.id)), ...(light && {photo: row.hasPhoto ? `/photo/${row.id}/${row.revision}` : ""}) })), user });
+  const recipes = results.map(row => {
+    const recipe = recipeFromRow(row);
+    recipe.canEdit = Boolean(user && (user.admin || row.member_id === user.id));
+    if (light) recipe.photo = row.hasPhoto ? `/photo/${row.id}/${row.revision}` : "";
+    // Small recipes stay immediately available without an extra network round trip.
+    if (compact && recipe.steps.reduce((n, step) => n + step.length, 0) > 1024) {
+      recipe.stepCount = recipe.steps.length;
+      delete recipe.steps;
+    }
+    return recipe;
+  });
+  return json({ recipes, user });
 }
 
-async function saveRecipe(db, id, recipe, choice, revision, keepPhoto) {
+async function saveRecipe(db, id, recipe, choice, revision, keepPhoto, requestKey) {
   let name = cleanName(recipe.author);
   const key = nameKey(name);
   const separate = choice === "+";
@@ -194,18 +212,30 @@ async function saveRecipe(db, id, recipe, choice, revision, keepPhoto) {
         .bind(data, ...params, id, revision, revision, ...params)
     : db.prepare(`INSERT INTO kitchen(data, author_id)
         SELECT ?, id FROM authors WHERE ${lookup} ${returning}`).bind(data, ...params);
-  const row = selected
-    ? await write.first()
-    : (await db.batch([createAuthor, write]))[1].results[0];
+  const statements = selected ? [write] : [createAuthor, write];
+  if (requestKey) statements.push(db.prepare(`INSERT INTO recipe_requests
+    SELECT ?, last_insert_rowid(), unixepoch()+86400 WHERE changes()=1`).bind(requestKey));
+  const row = statements.length === 1 ? await write.first()
+    : (await db.batch(statements))[selected ? 0 : 1].results[0];
   if (!row) return undefined;
   return { recipe: {
     ...recipe, revision: row.revision, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav),
   } };
 }
 
-async function handleRecipe(db, user, apiKey, { a, id = 0, data, delta, favorite, revision = null, token, light }) {
-  if (a === "state") return listRecipes(db, user, light === true);
+async function handleRecipe(db, user, apiKey, { requestId, compact, a, id = 0, data, delta, favorite, revision = null, token, light }) {
+  if (a === "state") return listRecipes(db, user, light === true, compact === true);
+  if (a === "steps") {
+    if (!Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return error("Geçersiz tarif.", 400);
+    const row = await db.prepare("SELECT json_extract(data,'$.steps') steps FROM kitchen WHERE id=? AND revision=?")
+      .bind(id,revision).first();
+    return row ? json({steps:JSON.parse(row.steps)}) : error("Tarif değişti. Listeyi yenile.",409);
+  }
   if (!user) return error("Bu işlem için giriş yap.", 401);
+  if (a === "authors" && user.admin) {
+    const { results } = await db.prepare("SELECT name,slug FROM authors WHERE member_id IS NOT NULL ORDER BY name").all();
+    return json({ authors: results });
+  }
   if (a === "trash") {
     const { results } = await db.prepare(`SELECT id, token, expires, name,
       json_extract(data,'$.title') AS title FROM recipe_trash
@@ -250,9 +280,24 @@ async function handleRecipe(db, user, apiKey, { a, id = 0, data, delta, favorite
         );
       if (data.authorChoice != null && typeof data.authorChoice !== "string")
         return error("Tarif sahibi seçimi geçersiz.", 400);
+      let requestKey;
+      if (!id && requestId !== undefined) {
+        if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/i.test(requestId))
+          return error("Geçersiz işlem kimliği.", 400);
+        requestKey = user.id + ":" + requestId;
+        if (await db.prepare("SELECT 1 FROM recipe_requests WHERE request_key=?").bind(requestKey).first())
+          return error("Bu tarif kaydedildi. Listeyi yenile.", 409);
+      }
       const keepPhoto = Boolean(id && data.keepPhoto === true);
-      const warning = await enrichRecipe(db, user, apiKey, recipe, previous, data.autoSteps !== false);
-      change = await saveRecipe(db, id, recipe, data.authorChoice, revision, keepPhoto);
+      carryIngredients(recipe, previous);
+      const warning = await enrichRecipe(db, user, apiKey, recipe, previous, data.autoSteps !== false, data.retry === true);
+      try {
+        change = await saveRecipe(db, id, recipe, data.authorChoice, revision, keepPhoto, requestKey);
+      } catch (e) {
+        if (requestKey && /unique constraint.*recipe_requests/i.test(String(e)))
+          return error("Bu tarif kaydedildi. Listeyi yenile.", 409);
+        throw e;
+      }
       if (change && warning) change.warning = warning;
       if (change && (keepPhoto || (light && recipe.photo))) {
         change.recipe.photo = "/photo/" + change.recipe.id + "/" + change.recipe.revision;
@@ -296,7 +341,7 @@ async function handleRecipe(db, user, apiKey, { a, id = 0, data, delta, favorite
   if (!change) return error("Tarif bulunamadı. Sayfayı yenile.", 404);
   if (change.recipe) {
     change.recipe.canEdit = true;
-    if (!user.admin) change.recipe.fav = Boolean(await db.prepare(
+    if (!user.admin) change.recipe.fav = id !== 0 && Boolean(await db.prepare(
       "SELECT 1 FROM stars WHERE member_id=? AND recipe_id=?"
     ).bind(user.id, change.recipe.id).first());
   }
@@ -306,12 +351,18 @@ async function handleRecipe(db, user, apiKey, { a, id = 0, data, delta, favorite
 
 export default {
   async scheduled(event, env) {
-    await env.DB.prepare("DELETE FROM member_sessions WHERE expires <= unixepoch()").run();
-    await env.DB.prepare("DELETE FROM auth_limits WHERE expires <= unixepoch()").run();
-    await env.DB.prepare("DELETE FROM recipe_trash WHERE expires <= unixepoch()").run();
+    await env.DB.batch(["member_sessions", "auth_limits", "recipe_trash", "recipe_requests", "food_cache"]
+      .map(table => env.DB.prepare("DELETE FROM " + table + " WHERE expires <= unixepoch()")));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (request.method === "HEAD") {
+      const response = await this.fetch(new Request(request.url, {headers: request.headers}), env);
+      return new Response(null, { status: response.status, headers: response.headers });
+    }
+    if (request.method === "GET" && (url.pathname.startsWith("/tarif/") ||
+        ["/robots.txt","/sitemap.xml"].includes(url.pathname)))
+      return publicRoute(url.pathname, env.DB);
     const path = pagePath(url.pathname);
     const photo = /^\/photo\/(\d+)\/(\d+)$/.exec(path);
     if (request.method === "GET" && photo) {
@@ -326,6 +377,7 @@ export default {
         "Content-Type": type + "; charset=utf-8",
         "Cache-Control": "private, no-cache",
         ETag: etag,
+        ...(url.pathname === "/" && { "X-Robots-Tag": "index, follow" }),
       };
       if (request.headers.get("If-None-Match") === etag)
         return new Response(null, { status: 304, headers: assetHeaders });

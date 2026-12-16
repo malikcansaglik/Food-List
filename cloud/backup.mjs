@@ -13,6 +13,16 @@ function verify(bytes) {
     if (db.prepare("PRAGMA integrity_check").get().integrity_check !== "ok" ||
         db.prepare("PRAGMA foreign_key_check").get()) throw Error("Invalid D1 backup");
     db.prepare("SELECT id, data, fav FROM kitchen LIMIT 1").get();
+    // Backups before membership support do not have these tables.
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='members'").get()) {
+      const broken = db.prepare(`SELECT 1 FROM kitchen k LEFT JOIN authors a ON a.id=k.author_id
+        WHERE a.id IS NULL OR NOT json_valid(k.data)
+        UNION ALL SELECT 1 FROM stars s
+        WHERE NOT EXISTS (SELECT 1 FROM kitchen WHERE id=s.recipe_id)
+          AND NOT EXISTS (SELECT 1 FROM recipe_trash WHERE id=s.recipe_id)
+        LIMIT 1`).get();
+      if (broken) throw Error("Invalid recipe or favorite relationship");
+    }
   } finally {
     db.close();
   }

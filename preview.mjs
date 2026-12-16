@@ -41,6 +41,7 @@ if (!db.prepare("PRAGMA table_info(kitchen)").all().some(c => c.name === "revisi
   db.exec("BEGIN;" + readFileSync("cloud/003-recovery.sql", "utf8") + "COMMIT;");
 if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='members'").get())
   db.exec("BEGIN;" + readFileSync("cloud/004-members.sql", "utf8") + "COMMIT;");
+db.exec(readFileSync("cloud/005-recipes.sql", "utf8"));
 const host = "127.0.0.1:4388";
 const origin = "http://" + host;
 const files = {
@@ -51,6 +52,7 @@ const files = {
   "/food.js": ["food.js", "text/javascript"],
   "/nutrition.js": ["nutrition.js", "text/javascript"],
   "/recipe-tools.js": ["recipe-tools.js", "text/javascript"],
+  "/recipe-editor.js": ["recipe-editor.js", "text/javascript"],
   "/account.js": ["account.js", "text/javascript"],
   "/app.js": ["app.js", "text/javascript"],
 };
@@ -71,7 +73,7 @@ createServer(async (req, res) => {
       });
       return res.end(readFileSync(file));
     }
-    if (req.method === "GET" && path.startsWith("/photo/")) {
+    if (req.method === "GET" && (path.startsWith("/photo/") || path.startsWith("/tarif/") || ["/robots.txt","/sitemap.xml"].includes(path))) {
       const image = await worker.fetch(new Request(origin + path), { DB });
       res.writeHead(image.status, Object.fromEntries(image.headers));
       return res.end(Buffer.from(await image.arrayBuffer()));

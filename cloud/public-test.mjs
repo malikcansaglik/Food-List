@@ -11,6 +11,7 @@ db.exec(readFileSync(new URL("./001-authors.sql", import.meta.url), "utf8"));
 db.exec(readFileSync(new URL("./002-author-cleanup.sql", import.meta.url), "utf8"));
 db.exec(readFileSync(new URL("./003-recovery.sql", import.meta.url), "utf8"));
 db.exec(readFileSync(new URL("./004-members.sql", import.meta.url), "utf8"));
+db.exec(readFileSync(new URL("./005-recipes.sql", import.meta.url), "utf8"));
 const queries = [];
 const env = { ADMIN_SETUP_CODE: crypto.randomUUID(), DB: localDatabase(db, sql => {
   if (!sql.includes("FROM member_sessions")) queries.push(sql);
@@ -62,6 +63,22 @@ assert.equal(
   304,
 );
 const { recipe } = await (await send({ a: "save", data })).json();
+{
+  const queryStart = queries.length;
+  const get = (path, method = "GET") => worker.fetch(new Request(origin + path, {method}), env);
+  const listing = await get("/");
+  assert.equal(listing.headers.get("X-Robots-Tag"), "index, follow");
+  assert.match((await get("/favoriler")).headers.get("X-Robots-Tag"), /noindex/);
+  const link = "/tarif/" + recipe.id;
+  assert.equal((await get(link, "HEAD")).status, 200);
+  assert.match(await (await get("/robots.txt")).text(), /Sitemap:/);
+  assert.ok((await (await get("/sitemap.xml")).text()).includes(link));
+  const html = await (await get(link)).text();
+  assert.ok(html.includes('rel="canonical"') && html.includes('application/ld+json'));
+  assert.ok(html.includes("<li>Karıştır</li>") && !html.includes(data.author));
+  assert.equal((await get("/tarif/999999")).status,404);
+  queries.splice(queryStart);
+}
 const id = recipe.id;
 assert.equal((await (await send({ a: "react", id })).json()).fav, true);
 assert.equal(
@@ -167,6 +184,37 @@ assert.equal((await restore(expired.token)).status, 409);
 await worker.scheduled({}, env);
 assert.equal(db.prepare("SELECT count(*) AS n FROM recipe_trash").get().n, 0);
 queries.length = 0;
+{
+// Reusing the same operation id, including concurrent retries, must create one row.
+const operation = { a: "save", requestId: crypto.randomUUID(), data: { ...data, author: "Şule" } };
+const attempts = await Promise.all([send(operation), send(operation)]);
+assert.deepEqual(attempts.map(r => r.status).sort(), [200, 409]);
+const original = (await attempts.find(r => r.ok).json()).recipe;
+assert.equal((await send(operation)).status, 409);
+assert.equal(db.prepare("SELECT count(*) AS n FROM kitchen").get().n, 1);
+const deletion = await (await send({ a: "delete", id: original.id })).json();
+const other = (await (await send({ a: "save", data: { ...data, author: "Sule" } })).json()).recipe;
+assert.equal(other.authorSlug, original.authorSlug);
+const returned = await send({ a: "restore", id:original.id, token:deletion.token });
+assert.equal(returned.status, 200);
+const recoveredRows = (await returned.json()).recipes;
+assert.equal(recoveredRows.find(r => r.id === original.id).author, "Şule");
+assert.equal(new Set(recoveredRows.map(r => r.authorSlug)).size, 2);
+for (const r of recoveredRows) await send({a:"delete",id:r.id});
+queries.length = 0;
+}
+{
+  const steps = ["a".repeat(1025)];
+  const { recipe } = await (await send({a:"save",data:{...data,steps}})).json();
+  const compact = (await (await send({a:"state",light:true,compact:true})).json()).recipes[0];
+  assert.equal(compact.stepCount,1);
+  assert.equal(compact.steps,undefined);
+  const details = {a:"steps",id:recipe.id,revision:recipe.revision};
+  assert.deepEqual((await (await send(details)).json()).steps,steps);
+  assert.equal((await send({...details,revision:99})).status,409);
+  await send({a:"delete",id:recipe.id});
+  queries.length = 0;
+}
 // Exercise the Worker transport without sending recipes or credentials externally.
 const realFetch = globalThis.fetch;
 let calls = 0;
@@ -194,9 +242,17 @@ try {
     data: { ...added, serv: "3", estimates: {} } })).json()).recipe;
   assert.deepEqual(edited.estimates, added.estimates);
   assert.equal(calls, 1);
+  const cached = (await (await send({ a:"save", data: { ...draft, steps:["Karıştır."],
+    ing:[["Test unu","100","g"],["Tuz","",""]] } })).json()).recipe;
+  assert.deepEqual(cached.estimates, {0:[100,350,10,2,73]});
+  assert.equal(calls, 1);
+  await send({ a:"delete", id:cached.id });
+  const local = (await (await send({a:"save", data:{...data,steps:["Pişir."],ing:[["Yumurta","1","adet"]]}})).json()).recipe;
+  assert.equal(calls, 1);
+  await send({ a:"delete", id:local.id });
   globalThis.fetch = async () => new Response("", { status: 429 });
   const fallback = await (await send({ a: "save", id: added.id, revision: edited.revision,
-    data: { ...draft, ing: [["Test unu", "20", "g"]] } })).json();
+    data: { ...draft, ing: [["Başka un", "20", "g"]] } })).json();
   assert.ok(fallback.warning);
   assert.equal(fallback.recipe.estimates, undefined);
   assert.deepEqual(fallback.recipe.steps, draft.steps);
@@ -240,6 +296,12 @@ if (process.argv.includes("--ui")) {
     await page.goto(origin);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).first().click();
+    assert.deepEqual(await page.evaluate(() => [
+      recipeSteps("1. Suyu ekle 2. Karıştır 3. Pişir", true),
+      ingredientLine("200g un"), ingredientLine("1 paket vanilin"),
+      scaledQuantity("2 adet", "", 0.5), scaledQuantity("1", "yemek kaşığı", 1/3),
+      profileFor({ing:[["Yumurta","2","adet"],["Tuz","",""]]}).missing,
+    ]), [["Suyu ekle", "Karıştır", "Pişir"], ["un","200","g"], ["vanilin","1","paket"], "1 adet","1 çay kaşığı", []]);
     const portions = await page.evaluate(() => {
       const sample = { serv: "2", ing: [["Yumurta", "2", "adet"]] };
       const plan = portionPlan(sample);
@@ -250,20 +312,20 @@ if (process.argv.includes("--ui")) {
       return [first, triple, portionItems(plan)[0][1], portionItems(portionPlan(sample))[0][1],
         scaledQuantity("Bir buçuk", "kaşık", 0.5), scaledQuantity("3–4", "diş", 0.5)];
     });
-    assert.deepEqual(portions, [44, 132, 150, 44, "0,75 kaşık", "1,5–2 diş"]);
+    assert.deepEqual(portions, [44, 132, 150, 44, "¾ kaşık", "1½–2 diş"]);
     const grams = await page.evaluate(() => {
       const recipe = { ing: [["Nar ekşisi", "50", "g"]] };
       const profile = profileFor(recipe);
-      return [calculateNutrition(profile.items).sums[0], gramProfile({ ing: [["Nar ekşisi", "1", "kaşık"]] })];
+      return [calculateNutrition(profile.items).sums[0], profileFor({ ing: [["Nar ekşisi", "1", "kaşık"]] }).missing];
     });
-    assert.deepEqual(grams, [154, null]);
+    assert.deepEqual(grams, [154, [0]]);
     assert.deepEqual(await page.evaluate(() => {
       const ing = [["Somon", "3", "Dilim"], ["Sarımsak", "2", "Diş"],
         ["Limon suyu", "Yarım", ""], ["Zeytinyağı", "1", "Yemek Kaşığı"],
         ["Kekik", "1/2", "çay kaşığı"], ["Yumurta", "1,5", "adet"]];
-      return [gramProfile({ ing }).items.map(item => item[1]),
-        gramProfile({ ing: [...ing, ["Bilinmeyen", "1", "g"]] })];
-    }), [[255, 6, 24, 13.5, 0.5, 66], null]);
+      return [profileFor({ ing }).items.map(item => item[1]),
+        profileFor({ ing: [...ing, ["Bilinmeyen", "1", "g"]] }).missing];
+    }), [[255, 6, 24, 13.5, 0.5, 66], [6]]);
     await click("+ Tarif ekle");
     const fill = (name, value) => page.fill('[name="' + name + '"]', value);
     await fill("title", data.title);
@@ -272,6 +334,11 @@ if (process.argv.includes("--ui")) {
     assert.equal(await page.inputValue("[name=title]"), data.title);
     await fill("author", data.author);
     assert.equal(await page.locator("[name=desc]").count(), 0);
+    page.once("dialog", d => d.accept());
+    await click("Kapat");
+    await click("+ Tarif ekle");
+    await click("Metin taslağını aç");
+    assert.equal(await page.inputValue("[name=title]"), data.title);
     await fill("cat", data.cat);
     await fill("steps", "1. Suyu ekle. 2. 10 dk. pişir. Servis et.");
     assert.deepEqual(await page.locator("#stepPreview li").allTextContents(),
@@ -313,6 +380,13 @@ if (process.argv.includes("--ui")) {
     await click("Favoriler");
     await click("Tarifi gör →");
 
+    await click("Porsiyonu artır");
+    await click("Ölçülerimi kaydet");
+    await click("Kapat");
+    await click("Tarifi gör →");
+    assert.equal(await page.inputValue("#people"), "2");
+    await click("Tek kişiliğe dön");
+    assert.equal(await page.inputValue("#people"), "1");
     const ingredient = page.locator("dialog input[type=checkbox]").first();
     await ingredient.check();
     assert.equal(await page.innerText("#prepCount"), "Hepsi hazır");

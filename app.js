@@ -12,7 +12,6 @@ let recipes = [];
 let page = "Tüm Tarifler",
   cat = "",
   query = "",
-  photo = "",
   timer;
 let syncing = false;
 const updates = typeof BroadcastChannel === "function" ? new BroadcastChannel("food-list") : null;
@@ -31,9 +30,7 @@ const recipeIndex = new Map();
 const searchIndex = new WeakMap();
 const find = (id) => recipeIndex.get(id);
 const lower = (value) => String(value).toLocaleLowerCase("tr-TR");
-function searchKey(value) {
-  return lower(value).normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i").trim();
-}
+const searchKey = foodKey;
 
 function searchable(recipe) {
   if (!searchIndex.has(recipe)) {
@@ -82,7 +79,7 @@ async function requestRecipes(action, payload) {
     signal: AbortSignal.timeout(25000),
     method: "POST",
     headers: { "X-Listem": "1", "Content-Type": "application/json" },
-    body: JSON.stringify({ a: action, delta: true, light: true, account: viewer?.id ?? null, ...payload }),
+    body: JSON.stringify({ a: action, delta: true, light: true, compact: action === "state", account: viewer?.id ?? null, ...payload }),
   });
   if (response.status === 413) throw Error("Tarif çok büyük. Daha küçük bir fotoğraf seç.");
   const result = await response.json();
@@ -96,8 +93,8 @@ async function requestRecipes(action, payload) {
 
 function refreshFavorite(id, detail) {
   const favorite = find(id).fav;
+  const star = cardCache.get(find(id))?.querySelector("#star-" + id);
   if (page === "Favoriler") cards();
-  const star = $("star-" + id);
   if (star) {
     star.setAttribute("aria-pressed", String(favorite));
     star.textContent = favorite ? "★" : "☆";
@@ -118,6 +115,7 @@ async function sync(action = "state", payload = {}, next = page, detail = 0) {
   if (submit) submit.disabled = true;
   try {
     const result = await requestRecipes(action, payload);
+    if (action === "save") clearDraft(payload.id, viewer.id);
     applyResponse(result);
     if (action !== "state") updates?.postMessage("recipes");
     if (action === "react") return refreshFavorite(payload.id, detail);
@@ -190,11 +188,15 @@ function stopRecipeVideo() {
   video.load();
   video.remove();
 }
-box.addEventListener("close", stopRecipeVideo);
+box.addEventListener("close", () => {
+  stopRecipeVideo();
+  if (!box.open && location.pathname.startsWith("/tarif/")) location.replace("/");
+});
 
 function discardEditor() {
   if (!box.open || !box.querySelector("form[data-dirty]")) return true;
-  return confirm("Kaydedilmemiş değişiklikler silinecek. Formu kapatmak istiyor musun?");
+  box.querySelector("form").flushDraft?.();
+  return confirm("Değişiklikler tarife kaydedilmedi. Formu kapatmak istiyor musun?");
 }
 function closeDialog() {
   if (discardEditor()) box.close();
@@ -204,6 +206,7 @@ box.addEventListener("cancel", event => {
 });
 window.addEventListener("beforeunload", event => {
   if (box.open && box.querySelector("form[data-dirty]")) {
+    box.querySelector("form").flushDraft?.();
     event.preventDefault();
     event.returnValue = true;
   }
@@ -331,6 +334,13 @@ function renderRoute() {
   box.close();
   const legacy = location.hash.startsWith("#/");
   const path = (legacy ? location.hash.slice(1) : location.pathname).replace(/\/$/, "");
+  const detail = /^\/tarif\/(\d+)$/.exec(path);
+  if (detail && find(Number(detail[1]))) {
+    activeAuthor = "";
+    renderPage("Tüm Tarifler", "");
+    show(Number(detail[1]));
+    return;
+  }
   const prefix = "/tarif-sahibi/";
   let author;
   if (path.startsWith(prefix)) {
@@ -350,7 +360,7 @@ function renderRoute() {
   if (legacy || location.pathname !== target)
     history.replaceState(null, "", target);
   const label = author ? ownerName(author) : "";
-  document.title = (label ? label + " · " : "") + "Malikcan Sağlık Food List";
+  document.title = (label || (mine ? "Tariflerim" : favorite ? "Favoriler" : "Yemek Tarifleri ve Porsiyon Hesaplama")) + " | Malikcan Sağlık Food List";
   renderPage(mine ? "Tariflerim" : author ? "Yazar" : favorite ? "Favoriler" : "Tüm Tarifler", label);
   if (!author && path.startsWith(prefix))
     note("Bu tarif sahibine ait tarif bulunamadı. Tüm tariflere döndün.");
@@ -358,6 +368,7 @@ function renderRoute() {
 
 function navigate(target) {
   if (!discardEditor()) return;
+  if (location.pathname.startsWith("/tarif/")) return location.assign(target);
   if (location.pathname !== target) history.pushState(null, "", target);
   renderRoute();
 }
@@ -475,6 +486,33 @@ function clearFilters() {
   input.focus();
 }
 
+const cardCache = new WeakMap();
+function cardNode(recipe) {
+  let node = cardCache.get(recipe);
+  if (!node) {
+    const template = document.createElement("template");
+    template.innerHTML = card(recipe);
+    node = template.content.firstElementChild;
+    cardCache.set(recipe, node);
+  }
+  return node;
+}
+
+function renderCards(container, visible) {
+  // Keep existing DOM nodes, focus and loaded images for matching cards.
+  let cursor = container.firstElementChild;
+  for (const recipe of visible) {
+    const node = cardNode(recipe);
+    if (cursor !== node) container.insertBefore(node, cursor);
+    cursor = node.nextElementSibling;
+  }
+  while (cursor) {
+    const next = cursor.nextElementSibling;
+    cursor.remove();
+    cursor = next;
+  }
+}
+
 function cards() {
   const available = new Set();
   const list = [];
@@ -486,7 +524,8 @@ function cards() {
     } else if (page === "Favoriler" && !recipe.fav) continue;
     // Keep categories visible even when a search has no matches.
     available.add(recipe.cat);
-    if (terms.every(term => searchable(recipe).includes(term))) list.push(recipe);
+    if (terms.length && !terms.every(term => searchable(recipe).includes(term))) continue;
+    list.push(recipe);
   }
   const cats = ["", ...available];
   if (!cats.includes(cat)) cat = "";
@@ -505,8 +544,8 @@ function cards() {
     };
   }
   $("count").textContent = visible.length;
+  if (visible.length) return renderCards($("cards"), visible);
   $("cards").innerHTML =
-    visible.map(card).join("") ||
     (!query && !cat && page === "Tariflerim" ? `<div class="panel">Henüz tarif eklemedin. ${btn("İlk tarifini ekle", "edit()", "primary")}</div>` : "") ||
     (!query && !cat && page === "Favoriler" ? `<div class="panel">Henüz favorin yok. Tariflerin üzerindeki yıldızla favorilerine ekleyebilirsin.</div>` : "") ||
     (cat || query
@@ -527,9 +566,9 @@ function card(recipe) {
       <span class="tag grow">${esc(cat)}</span>
       <button id="star-${id}" class="plain" aria-label="${esc(title)} favorisi" aria-pressed="${fav}" onclick="react(${id},false)">${fav ? "★" : "☆"}</button>
     </div>
-    <h3>${esc(title)}</h3></div>
+    <h3><a class="recipeLink" href="/tarif/${id}">${esc(title)}</a></h3></div>
     ${byline(recipe)}
-    <span class="muted cardmeta">${ing.length} malzeme · ${steps.length} adım</span>
+    <span class="muted cardmeta">${ing.length} malzeme · ${steps?.length ?? recipe.stepCount} adım</span>
     <div class="foot row">
       ${calorieButton(recipe)}
       ${btn("Tarifi gör →", `show(${id})`)}
@@ -573,9 +612,22 @@ function playRamen(button) {
   video.scrollIntoView({ block: "nearest" });
 }
 
+async function loadDirections(recipe, plan) {
+  modal('<p id="loadingSteps" role="status">Hazırlanış yükleniyor…</p>');
+  const status = $("loadingSteps");
+  try {
+    const { steps } = await requestRecipes("steps", { id:recipe.id, revision:recipe.revision });
+    recipe.steps = steps;
+    if (status.isConnected && box.open && find(recipe.id) === recipe) show(recipe.id, plan);
+  } catch (error) {
+    if (status.isConnected) status.textContent = error.status === 409 ? error.message : "Hazırlanış yüklenemedi. Tekrar dene.";
+  }
+}
+
 function show(id, plan) {
   const recipe = find(id);
   if (!recipe) return note("Tarif bulunamadı.");
+  if (!recipe.steps) return loadDirections(recipe, plan);
   plan ??= portionPlan(recipe);
   const { cat, title, photo, fav, steps } = recipe;
   modal(`
@@ -585,7 +637,7 @@ function show(id, plan) {
       ${pic(photo)}
       ${byline(recipe)}
       <div class="row recipeActions">
-        ${calorieButton(recipe)}
+        ${plan.profile ? calorieButton(recipe) : ""}
         <button type="button" id="detailFavorite" aria-pressed="${fav}" onclick="react(${id})">${fav ? "★ Favoride" : "☆ Favori"}</button>
         ${recipe.canEdit ? btn("Düzenle", `edit(${id})`) : ""}
         ${recipe.canEdit ? btn("Sil", `deleteRecipe(${id})`, "danger") : ""}
@@ -608,205 +660,4 @@ function react(id, detail = true) {
   if (!viewer) return accountDialog();
   sync("react", { id, favorite: !find(id).fav }, page, detail ? id : 0);
 }
-function row([n = "", q = "", u = ""] = []) {
-  return `<div class="item"><input type="text" aria-label="Malzeme" placeholder="Malzeme" value="${esc(n)}" required><input type="text" aria-label="Miktar" placeholder="Miktar" value="${esc(q)}"><input type="text" aria-label="Birim" placeholder="Birim" value="${esc(u)}"><div>${btn("×", "this.closest('.item').remove()", "plain")}</div></div>`;
-}
-const rows = () =>
-  [...document.querySelectorAll("#items .item")].map((el) =>
-    [...el.querySelectorAll("input")].map((i) => i.value.trim()),
-  );
-const upload = () =>
-  field(
-    "file",
-    "Fotoğraf (en fazla 1 MB)",
-    "",
-    "file",
-    'accept="image/jpeg,image/png,image/webp" onchange="readPhoto(this)"',
-  ) +
-  `<div id="preview">${pic(photo)}</div>` +
-  btn("Fotoğrafı kaldır", `clearPhoto()`, "plain");
-function clearPhoto() {
-  photo = "";
-  box.querySelector("input[type=file]").value = "";
-  $("preview").replaceChildren();
-}
-
-function readPhoto(input) {
-  const file = input.files[0];
-  if (!file) return;
-  if (
-    file.size > 1000000 ||
-    !["image/jpeg", "image/png", "image/webp"].includes(file.type)
-  ) {
-    input.value = "";
-    return note("En fazla 1 MB boyutunda JPEG, PNG veya WebP fotoğraf seç.");
-  }
-  const submit = input.form.querySelector("button.primary");
-  const reader = new FileReader();
-  submit.disabled = true;
-  input.disabled = true;
-  const loaded = async () => {
-    const optimized = await optimizePhoto(file, reader.result).catch(() => reader.result);
-    if (!input.isConnected || input.files[0] !== file) return;
-    photo = optimized;
-    $("preview").innerHTML = pic(photo);
-    $("warning").textContent = "";
-  };
-  reader.onerror = () => {
-    if (input.isConnected) note("Fotoğraf okunamadı.");
-  };
-  function finish() {
-    submit.disabled = false;
-    input.disabled = false;
-  };
-  reader.onload = () => loaded().finally(finish);
-  reader.addEventListener("error", finish);
-  reader.onabort = finish;
-  reader.readAsDataURL(file);
-}
-
-function updateAuthorChoices() {
-  if (!viewer.admin) return;
-  const input = box.querySelector("[name=author]");
-  const choices = $("authorChoice");
-  const key = authorKey(input.value);
-  const previous = choices.value;
-  const matches = new Map();
-  for (const recipe of recipes) {
-    if (authorKey(ownerName(recipe)) === key)
-      matches.set(recipe.authorSlug, recipe.title);
-  }
-  choices.replaceChildren();
-  choices.parentElement.hidden = !matches.size;
-  if (!matches.size) return;
-  for (const [slug, title] of matches)
-    choices.add(new Option(title + " · " + slug, slug));
-  choices.add(new Option("Aynı isimde farklı bir kişi", "+"));
-  if (viewer.admin && authorKey(viewer.name) === key && !matches.has(viewer.slug)) {
-    choices.add(new Option("Kendi hesabım · " + viewer.slug, viewer.slug), 0);
-    matches.set(viewer.slug, viewer.name);
-  }
-  const preferred = find(editing)?.authorSlug || viewer.slug;
-  if (matches.has(previous)) choices.value = previous;
-  else if (matches.has(preferred)) choices.value = preferred;
-  else if (matches.size > 1) choices.selectedIndex = -1;
-}
-
-let editing;
-function recipeSteps(text, automatic) {
-  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  if (!automatic) return lines;
-  return lines.flatMap(line => line
-    .split(/\s+(?=[•▪]|\d{1,2}\)\s)|(?<=[.!?])\s+(?=\d{1,2}\.\s)/u)
-    .map(part => part.replace(/^(?:[-–—•▪*]\s*|\d{1,2}[.)]\s+)/u, ""))
-    .flatMap(part => part.split(/(?<!\b(?:dk|sn|gr|kg|cm|ml|yakl|vb|vs)\.)(?<=[.!?])\s+(?=[\p{L}\d])/iu))
-    .filter(Boolean));
-}
-
-function previewSteps() {
-  const text = box.querySelector("[name=steps]").value;
-  const steps = recipeSteps(text, $("autoSteps").checked);
-  $("stepPreview").replaceChildren(...steps.map(step => {
-    const item = document.createElement("li");
-    item.textContent = step;
-    return item;
-  }));
-  $("stepPreview").hidden = steps.length < 2;
-}
-
-function ingredientLine(line) {
-  const text = line.trim().replace(/^[-–—•▪*]\s*/u, "");
-  const match = text.match(/^((?:\d+ )?\d+\/\d+|\d+(?:[.,]\d+)?|yarım|çeyrek)\s+(?:(su bardağı|yemek kaşığı|tatlı kaşığı|çay kaşığı|adet|tane|diş|dilim|gram|gr|g|kg|ml|litre|l)\s+)?(.+)$/iu);
-  return match ? [match[3], match[1], match[2] || ""] : [text];
-}
-
-function importIngredients() {
-  const input = $("ingredientText");
-  const entries = input.value.split(/\r?\n/).map(ingredientLine).filter(([name]) => name);
-  if (!entries.length) return;
-  const existing = rows().filter(entry => entry.some(Boolean));
-  $("items").innerHTML = [...existing, ...entries].map(row).join("");
-  input.value = "";
-  input.closest("details").open = false;
-  box.querySelector("form").dataset.dirty = "true";
-}
-
-function edit(id = 0) {
-  if (!viewer) return accountDialog();
-  editing = id;
-  let r = find(id) || {};
-  photo = r.photo || "";
-  modal(
-    "<h2>Tarif " +
-      (id ? "düzenle" : "ekle") +
-      "</h2>" +
-      form(
-        "saveRecipe",
-        field("title", "Tarif adı", r.title, "text", "required") +
-          field(
-            "author",
-            "Tarif sahibi",
-            id ? ownerName(r) : viewer.name,
-            "text",
-            !viewer.admin ? "readonly" : 'required maxlength="80" list="authorNames" oninput="updateAuthorChoices()" placeholder="Adınız ve soyadınız"',
-          ) +
-          `<datalist id="authorNames">${[...new Set(recipes.map(ownerName))].map(name => `<option value="${esc(name)}"></option>`).join("")}</datalist><label hidden>Tarif sahibi · örnek tarif<select id="authorChoice" name="authorChoice"></select></label>` +
-          `<div class="row">${field("cat", "Kategori", r.cat || cat, "text", 'required list="cats"')}${field("serv", "Porsiyon", id ? (r.serv || profileFor(r)?.servings || "") : "1", "number", 'min="1"')}</div><datalist id="cats">${[...new Set([...categories, ...recipes.map((x) => x.cat), "Kahvaltı", "Ara öğün", "Tatlı", "Ana yemek"])].map((x) => `<option>${esc(x)}</option>`).join("")}</datalist>${upload()}<h3>Malzemeler</h3>
-          <details><summary>Toplu malzeme ekle</summary>
-          <label>Her satıra bir malzeme yaz<textarea id="ingredientText" placeholder="2 adet yumurta&#10;1 yemek kaşığı zeytinyağı"></textarea></label>
-          ${btn("Listeye ekle", "importIngredients()")}</details>
-          <div id="items">${(r.ing || [[]]).map((x) => row(x)).join("")}</div>${btn("+ Malzeme", `$('items').insertAdjacentHTML('beforeend',row())`)}<label>Hazırlanış<textarea required name="steps">${esc(r.steps?.join("\n"))}</textarea></label>
-          <label><input id="autoSteps" type="checkbox" ${id ? "" : "checked"}> Cümleleri otomatik adımlara ayır</label>
-          <ol id="stepPreview" hidden></ol>
-          <small>Gemini etkinse başlık, malzemeler ve hazırlanış metni yazım düzeltmesi ve besin tahmini için Google’a gönderilir.</small>`,
-      ),
-  );
-  updateAuthorChoices();
-  const editor = box.querySelector("form");
-  previewSteps();
-  editor.oninput = event => {
-    editor.dataset.dirty = "true";
-    if (event.target.id === "ingredientText") {
-      for (const name of editor.querySelectorAll("#items .item > input:first-child"))
-        name.required = !event.target.value.trim();
-    }
-    if (event.target.name === "steps" || event.target.id === "autoSteps") previewSteps();
-  };
-  editor.addEventListener("click", event => {
-    if (event.target.closest("button.plain")) editor.dataset.dirty = "true";
-  });
-}
-function saveRecipe(d) {
-  if (box.querySelector("input[type=file]").disabled)
-    return note("Fotoğrafın yüklenmesini bekle.");
-  if ($("ingredientText").value.trim()) importIngredients();
-  const steps = recipeSteps(d.steps, $("autoSteps").checked);
-  const ingredients = rows();
-  if (!d.title.trim() || !d.cat.trim() || !steps.length) return note("Tarif adı, kategori ve hazırlama adımlarını doldur.");
-  if (ingredients.some(row => !row[0])) return note("Boş malzeme satırını doldur veya kaldır.");
-  if (!ingredients.length) return note("En az bir malzeme ekle.");
-  d.author = d.author.trim();
-  if (!d.author) return note("Tarif sahibinin adını yaz.");
-  if ($("authorChoice").options.length && !d.authorChoice)
-    return note("Aynı isimde birden fazla kişi var. Tarif sahibini seç.");
-  if (!editing && d.author === viewer.name && !d.authorChoice) d.authorChoice = viewer.slug;
-  delete d.file;
-  sync(
-    "save",
-    {
-      id: editing,
-      revision: find(editing)?.revision,
-      data: {
-        ...d,
-        photo: photo.startsWith("/photo/") ? "" : photo,
-        keepPhoto: photo.startsWith("/photo/"),
-        steps,
-        autoSteps: $("autoSteps").checked,
-        ing: ingredients,
-      },
-    },
-    editing ? page : page === "Tariflerim" ? "Tariflerim" : "Tüm Tarifler",
-  );
-}
-
 sync();

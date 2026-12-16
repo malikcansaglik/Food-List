@@ -44,12 +44,36 @@ async function optimizePhoto(file, original) {
 }
 
 // Keep the original quantities intact. Overrides are grams per person.
+function portionKey(recipe) {
+  return "portion:" + (viewer?.id ?? "guest") + ":" + recipe.id;
+}
+
+function savePortions(recipe, plan) {
+  try {
+    localStorage.setItem(portionKey(recipe), JSON.stringify({
+      revision: recipe.revision, count: plan.count, grams: [...plan.grams],
+    }));
+    plan.saved = true;
+    $("portionStatus").textContent = "Ölçülerin bu cihazda kaydedildi.";
+  } catch { note("Ölçüler kaydedilemedi."); }
+}
+
 function portionPlan(recipe) {
   const profile = profileFor(recipe);
-  return {
-    base: Number(recipe.serv) || profile?.servings || 1,
-    count: 1, grams: new Map(), profile,
+  const plan = {
+    base: Number(recipe.serv) || profile.servings || 1,
+    count: 1, grams: new Map(), profile: profile.items.length ? profile : null,
   };
+  if (!recipe.id) return plan;
+  try {
+    const saved = JSON.parse(localStorage.getItem(portionKey(recipe)));
+    if (saved && saved.revision === recipe.revision && Number.isSafeInteger(saved.count) && saved.count > 0) {
+      plan.grams = new Map(saved.grams.filter(([i,g]) => Number.isInteger(i) && profile.items[i] && Number.isFinite(g) && g >= 0));
+      plan.count = saved.count;
+      plan.saved = true;
+    }
+  } catch {}
+  return plan;
 }
 
 function portionItems(plan) {
@@ -59,21 +83,22 @@ function portionItems(plan) {
 
 function scaledQuantity(quantity, unit, ratio) {
   if (!quantity) return unit;
-  const value = foodKey(quantity).replace(/^yaklasik /, "")
-    .replaceAll("bir bucuk", "1.5").replaceAll("uc bucuk", "3.5")
-    .replaceAll("yarim", "0.5").replaceAll("ceyrek", "0.25")
-    .replace(/\biki\b/g, "2").replace(/\bdort\b/g, "4").replaceAll(",", ".");
-  const parts = value.split(/\s*(?:–|-| ila )\s*/);
-  const numbers = parts.map(part => {
-    if (!/^(?:\d+ )?\d+\/\d+$|^\d+(?:\.\d+)?$/.test(part)) return NaN;
-    return part.split(" ").reduce((sum, fraction) => {
-      const [n, d = 1] = fraction.split("/");
-      return sum + n / d;
-    }, 0);
-  });
-  if (!numbers.every(Number.isFinite)) return [quantity, unit, ratio === 1 ? "" : "(orijinal)"].filter(Boolean).join(" ");
-  const amount = numbers.map(n => portionFormat.format(n * ratio)).join("–");
-  return [foodKey(quantity).startsWith("yaklasik ") ? "≈" : "", amount, unit].filter(Boolean).join(" ");
+  const [value, measure] = splitMeasure(quantity, unit);
+  const amounts = value.split(/\s*(?:–|-| ila )\s*/).map(part => parseAmount(part) * ratio);
+  if (!amounts.every(Number.isFinite))
+    return [quantity, unit, ratio === 1 ? "" : "(orijinal)"].filter(Boolean).join(" ");
+  let label = measure;
+  if (foodKey(label) === "yemek kasigi" && amounts.every(n => n < 1 && Number.isInteger(n * 3))) {
+    label = "çay kaşığı";
+    amounts.forEach((n, i) => amounts[i] = n * 3);
+  }
+  function display(n) {
+    const fraction = {2:"⅙",3:"¼",4:"⅓",6:"½",8:"⅔",9:"¾",10:"⅚"}[Number(((n % 1)*12).toFixed(6))];
+    if (fraction && !["ml","g","gr","gram"].includes(foodKey(label)))
+      return (Math.floor(n) || "") + fraction;
+    return n > 0 && n < 0.005 ? "<0,01" : portionFormat.format(n);
+  }
+  return [foodKey(quantity).startsWith("yaklasik ") ? "≈" : "", amounts.map(display).join("–"), label].filter(Boolean).join(" ");
 }
 
 function portionPanel(plan) {
@@ -83,7 +108,12 @@ function portionPanel(plan) {
     <input aria-label="Kişi sayısı" type="number" required id="people" min="1" step="1" value="${plan.count}">
     <button type="button" id="more" aria-label="Porsiyonu artır">+</button>
   </div>
-  <small class="muted">Orijinal tarif ${plan.base} kişilik. Ayarlar yalnızca bu görünümde geçerli.</small>
+  <small class="muted">Orijinal tarif ${plan.base} kişilik. Değişiklikler yalnızca sana görünür.</small>
+  <div class="portionButtons">
+    <button type="button" id="savePortions">Ölçülerimi kaydet</button>
+    <button type="button" id="defaultPortions" class="plain">Tek kişiliğe dön</button>
+  </div>
+  <small id="portionStatus" role="status">${plan.saved ? "Bu cihazdaki kayıtlı ölçüler kullanılıyor." : ""}</small>
   ${plan.profile ? `<details id="weights"><summary>Gramları ayarla</summary>
     <p class="muted">Seçilen kişi sayısı için tahmini toplam gramlar. Yaptığın değişiklikler kalori hesabına yansır.</p>
     ${plan.profile.items.map(([key], i) => `<label class="gramRow"><span>${esc(Array.isArray(key) ? key[0] : nutrientTable[key][0])}</span>
@@ -97,7 +127,13 @@ function bindPortions(recipe, plan) {
   const weights = [...box.querySelectorAll("#weights input")];
   const labels = box.querySelectorAll(".prepItems strong");
   const calories = box.querySelector(".calBtn");
+  const directions = box.querySelectorAll(".directions li");
+  let lastCount;
   function refresh() {
+    if (lastCount != null && plan.saved) {
+      plan.saved = false;
+      $("portionStatus").textContent = "Yeni ölçüler henüz kaydedilmedi.";
+    }
     if (people.valueAsNumber !== plan.count) people.value = plan.count;
     $("less").disabled = plan.count <= 1;
     const ratio = plan.count / plan.base;
@@ -106,28 +142,32 @@ function bindPortions(recipe, plan) {
       /(?<![\d/.,–-])((?:\d+ )?\d+\/\d+|\d+(?:[.,]\d+)?|yarım) (adet|çay kaşığı|yemek kaşığı|ml)(?!\p{L})/giu,
       (_, amount, unit) => scaledQuantity(amount, unit, ratio),
     );
-    box.querySelectorAll(".directions li").forEach((line, i) => {
-      line.textContent = adjustText(recipe.steps[i]);
+    if (lastCount !== plan.count) directions.forEach((line, i) => {
+      const step = adjustText(recipe.steps[i]);
+      if (line.textContent !== step) line.textContent = step;
     });
     recipe.ing.forEach(([name, quantity, unit], i) => {
-      labels[i].previousElementSibling.textContent = adjustText(name);
+      if (lastCount !== plan.count && /\d|yarım/i.test(name)) labels[i].previousElementSibling.textContent = adjustText(name);
       const map = plan.profile?.ingredientIndexes;
       const index = map ? map[i] : i;
       const standard = scaledQuantity(quantity, unit, ratio);
+      const amount = parseAmount(quantity) * ratio;
+      const useGrams = /^(paket|kutu|adet)$/i.test(unit) && amount < 1 && ![0.25, 0.5, 0.75].includes(amount);
       if (Array.isArray(index)) {
         labels[i].textContent = index.map(j => {
           const [key, grams] = items[j];
           return nutrientTable[key][0] + " " + portionFormat.format(grams) + " g";
         }).join(" · ");
-      } else if (items[index] && (!quantity || plan.grams.has(index))) {
+      } else if (items[index] && (!quantity || plan.grams.has(index) || useGrams)) {
         labels[i].textContent = "≈ " + portionFormat.format(items[index][1]) + " g";
       } else labels[i].textContent = standard;
     });
+    lastCount = plan.count;
     if (!plan.profile) return;
     weights.forEach((input, i) => input.value = Number(items[i][1].toFixed(4)));
     $("resetWeights").disabled = !plan.grams.size;
     $("adjusted").hidden = !plan.grams.size;
-    $("energyTotal").textContent = "≈ " + totalFormat.format(calculateNutrition(items).sums[0]) + " kcal · toplam";
+    $("energyTotal").textContent = "≈ " + totalFormat.format(calculateNutrition(items).sums[0]) + (plan.profile.missing?.length ? " kcal · kısmi hesap" : " kcal · toplam");
   }
   function change(n) {
     if (Number.isSafeInteger(n) && n > 0) {
@@ -135,8 +175,16 @@ function bindPortions(recipe, plan) {
       refresh();
     }
   }
+  $("savePortions").onclick = () => savePortions(recipe, plan);
+  $("defaultPortions").onclick = () => {
+    try { localStorage.removeItem(portionKey(recipe)); } catch { return note("Ölçüler silinemedi."); }
+    plan.grams.clear();
+    plan.saved = false;
+    change(1);
+    $("portionStatus").textContent = "Standart tek kişilik ölçülere dönüldü.";
+  };
   people.oninput = () => change(people.valueAsNumber);
-  people.onblur = refresh;
+  people.onblur = () => { people.value = plan.count; };
   $("less").onclick = () => change(plan.count - 1);
   $("more").onclick = () => change(plan.count + 1);
   if (plan.profile) {
@@ -157,13 +205,14 @@ function ingredientList(recipe, plan) {
     <div class="prepHead"><h3>Malzemeler</h3>
       <span role="status" id="prepCount"></span></div>
     ${portionPanel(plan)}
+    ${incompleteNote(recipe)}
     ${plan.profile ? '<p id="energyTotal" role="status"></p><small id="adjusted" hidden>Özel gramlar etkin. ≈ işareti tahmini ölçüleri gösterir.</small>' : ""}
     <div class="prepTrack"><i id="prepBar"></i></div>
     <div class="prepHint"><small class="muted">Hazırladığın malzemeleri işaretle.</small>
       <button type="button" class="plain" id="resetPrep">Sıfırla</button></div>
-    <div class="prepItems">${recipe.ing.map(([name, quantity, unit]) =>
+    <div class="prepItems">${recipe.ing.map(([name]) =>
       `<label><input type="checkbox"><span>${esc(name)}</span>
-      <strong>${esc([quantity, unit].filter(Boolean).join(" "))}</strong></label>`).join("")}</div>
+      <strong></strong></label>`).join("")}</div>
     </section>`;
 }
 
