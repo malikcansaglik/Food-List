@@ -1,0 +1,4 @@
+interface:
+  display_name: "Food List Tasarım"
+  short_description: "Arayüzü mobil ve masaüstünde iyileştir"
+  default_prompt: "$food-list-tasarim ile istenen ekranı düzenle ve farklı boyutlarda kontrol et."

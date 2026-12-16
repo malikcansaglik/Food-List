@@ -1,0 +1,4 @@
+interface:
+  display_name: "Food List Veri"
+  short_description: "D1 kayıtlarını ve ilişkileri güvenle yönet"
+  default_prompt: "$food-list-veri ile istenen veri işleminin kapsamını doğrula ve uygula."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Food List Denetim"
+  short_description: "Hataları bul, doğrula ve önem sırasına koy"
+  default_prompt: "$food-list-denetle ile istenen kapsamı denetle ve bulguları önceliklendir."

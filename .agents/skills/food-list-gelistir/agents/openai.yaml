@@ -1,0 +1,4 @@
+interface:
+  display_name: "Food List Geliştirme"
+  short_description: "Özelliği uygula ve ilgili akışı test et"
+  default_prompt: "$food-list-gelistir ile istenen değişikliği uygula ve test et."

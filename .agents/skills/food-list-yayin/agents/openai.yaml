@@ -1,0 +1,4 @@
+interface:
+  display_name: "Food List Yayın"
+  short_description: "Food List değişikliklerini test et, yedekle ve yayınla"
+  default_prompt: "$food-list-yayin ile değişiklikleri GitHub ve Cloudflare üzerinde yayınla ve doğrula."
