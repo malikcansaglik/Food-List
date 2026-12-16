@@ -48,6 +48,7 @@ const files = {
   "/media/ramen.mp4": ["assets/media/ramen.mp4", "video/mp4"],
   "/": ["index.html", "text/html"],
   "/style.css": ["style.css", "text/css"],
+  "/food.js": ["food.js", "text/javascript"],
   "/nutrition.js": ["nutrition.js", "text/javascript"],
   "/recipe-tools.js": ["recipe-tools.js", "text/javascript"],
   "/account.js": ["account.js", "text/javascript"],
@@ -94,7 +95,7 @@ createServer(async (req, res) => {
         headers: req.headers,
         body: Buffer.concat(chunks),
       }),
-      { DB, ADMIN_SETUP_CODE: process.env.ADMIN_SETUP_CODE },
+      { DB, GEMINI_API_KEY: process.env.GEMINI_API_KEY, ADMIN_SETUP_CODE: process.env.ADMIN_SETUP_CODE },
     );
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(await response.text());

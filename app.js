@@ -146,7 +146,7 @@ async function sync(action = "state", payload = {}, next = page, detail = 0) {
       try { localStorage.removeItem("prep:" + viewer.id + ":" + payload.id); } catch {}
       note("Tarif çöp kutusuna taşındı.");
     }
-    if (action === "save") note("Tarif kaydedildi.");
+    if (action === "save") note(result.warning ? "Tarif kaydedildi. " + result.warning : "Tarif kaydedildi.");
   } catch (error) {
     if (action === "state")
       root.innerHTML =
@@ -691,6 +691,44 @@ function updateAuthorChoices() {
 }
 
 let editing;
+function recipeSteps(text, automatic) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!automatic) return lines;
+  return lines.flatMap(line => line
+    .split(/\s+(?=[•▪]|\d{1,2}\)\s)|(?<=[.!?])\s+(?=\d{1,2}\.\s)/u)
+    .map(part => part.replace(/^(?:[-–—•▪*]\s*|\d{1,2}[.)]\s+)/u, ""))
+    .flatMap(part => part.split(/(?<!\b(?:dk|sn|gr|kg|cm|ml|yakl|vb|vs)\.)(?<=[.!?])\s+(?=[\p{L}\d])/iu))
+    .filter(Boolean));
+}
+
+function previewSteps() {
+  const text = box.querySelector("[name=steps]").value;
+  const steps = recipeSteps(text, $("autoSteps").checked);
+  $("stepPreview").replaceChildren(...steps.map(step => {
+    const item = document.createElement("li");
+    item.textContent = step;
+    return item;
+  }));
+  $("stepPreview").hidden = steps.length < 2;
+}
+
+function ingredientLine(line) {
+  const text = line.trim().replace(/^[-–—•▪*]\s*/u, "");
+  const match = text.match(/^((?:\d+ )?\d+\/\d+|\d+(?:[.,]\d+)?|yarım|çeyrek)\s+(?:(su bardağı|yemek kaşığı|tatlı kaşığı|çay kaşığı|adet|tane|diş|dilim|gram|gr|g|kg|ml|litre|l)\s+)?(.+)$/iu);
+  return match ? [match[3], match[1], match[2] || ""] : [text];
+}
+
+function importIngredients() {
+  const input = $("ingredientText");
+  const entries = input.value.split(/\r?\n/).map(ingredientLine).filter(([name]) => name);
+  if (!entries.length) return;
+  const existing = rows().filter(entry => entry.some(Boolean));
+  $("items").innerHTML = [...existing, ...entries].map(row).join("");
+  input.value = "";
+  input.closest("details").open = false;
+  box.querySelector("form").dataset.dirty = "true";
+}
+
 function edit(id = 0) {
   if (!viewer) return accountDialog();
   editing = id;
@@ -711,12 +749,27 @@ function edit(id = 0) {
             !viewer.admin ? "readonly" : 'required maxlength="80" list="authorNames" oninput="updateAuthorChoices()" placeholder="Adınız ve soyadınız"',
           ) +
           `<datalist id="authorNames">${[...new Set(recipes.map(ownerName))].map(name => `<option value="${esc(name)}"></option>`).join("")}</datalist><label hidden>Tarif sahibi · örnek tarif<select id="authorChoice" name="authorChoice"></select></label>` +
-          `<div class="row">${field("cat", "Kategori", r.cat || cat, "text", 'required list="cats"')}${field("serv", "Porsiyon", r.serv, "number", 'min="1"')}</div><datalist id="cats">${[...new Set([...categories, ...recipes.map((x) => x.cat), "Kahvaltı", "Ara öğün", "Tatlı", "Ana yemek"])].map((x) => `<option>${esc(x)}</option>`).join("")}</datalist>${upload()}<h3>Malzemeler</h3><div id="items">${(r.ing || [[]]).map((x) => row(x)).join("")}</div>${btn("+ Malzeme", `$('items').insertAdjacentHTML('beforeend',row())`)}<label>Hazırlanış · her adım ayrı satırda<textarea required name="steps">${esc(r.steps?.join("\n"))}</textarea></label>`,
+          `<div class="row">${field("cat", "Kategori", r.cat || cat, "text", 'required list="cats"')}${field("serv", "Porsiyon", r.serv, "number", 'min="1"')}</div><datalist id="cats">${[...new Set([...categories, ...recipes.map((x) => x.cat), "Kahvaltı", "Ara öğün", "Tatlı", "Ana yemek"])].map((x) => `<option>${esc(x)}</option>`).join("")}</datalist>${upload()}<h3>Malzemeler</h3>
+          <details><summary>Toplu malzeme ekle</summary>
+          <label>Her satıra bir malzeme yaz<textarea id="ingredientText" placeholder="2 adet yumurta&#10;1 yemek kaşığı zeytinyağı"></textarea></label>
+          ${btn("Listeye ekle", "importIngredients()")}</details>
+          <div id="items">${(r.ing || [[]]).map((x) => row(x)).join("")}</div>${btn("+ Malzeme", `$('items').insertAdjacentHTML('beforeend',row())`)}<label>Hazırlanış<textarea required name="steps">${esc(r.steps?.join("\n"))}</textarea></label>
+          <label><input id="autoSteps" type="checkbox" ${id ? "" : "checked"}> Cümleleri otomatik adımlara ayır</label>
+          <ol id="stepPreview" hidden></ol>
+          <small>Gemini etkinse başlık, malzemeler ve hazırlanış metni yazım düzeltmesi ve besin tahmini için Google’a gönderilir.</small>`,
       ),
   );
   updateAuthorChoices();
   const editor = box.querySelector("form");
-  editor.oninput = () => { editor.dataset.dirty = "true"; };
+  previewSteps();
+  editor.oninput = event => {
+    editor.dataset.dirty = "true";
+    if (event.target.id === "ingredientText") {
+      for (const name of editor.querySelectorAll("#items .item > input:first-child"))
+        name.required = !event.target.value.trim();
+    }
+    if (event.target.name === "steps" || event.target.id === "autoSteps") previewSteps();
+  };
   editor.addEventListener("click", event => {
     if (event.target.closest("button.plain")) editor.dataset.dirty = "true";
   });
@@ -724,8 +777,10 @@ function edit(id = 0) {
 function saveRecipe(d) {
   if (box.querySelector("input[type=file]").disabled)
     return note("Fotoğrafın yüklenmesini bekle.");
+  if ($("ingredientText").value.trim()) importIngredients();
+  const steps = recipeSteps(d.steps, $("autoSteps").checked);
   const ingredients = rows();
-  if (!d.title.trim() || !d.cat.trim() || !d.steps.trim()) return note("Tarif adı, kategori ve hazırlama adımlarını doldur.");
+  if (!d.title.trim() || !d.cat.trim() || !steps.length) return note("Tarif adı, kategori ve hazırlama adımlarını doldur.");
   if (ingredients.some(row => !row[0])) return note("Boş malzeme satırını doldur veya kaldır.");
   if (!ingredients.length) return note("En az bir malzeme ekle.");
   d.author = d.author.trim();
@@ -743,10 +798,8 @@ function saveRecipe(d) {
         ...d,
         photo: photo.startsWith("/photo/") ? "" : photo,
         keepPhoto: photo.startsWith("/photo/"),
-        steps: d.steps
-          .split("\n")
-          .map((x) => x.trim())
-          .filter(Boolean),
+        steps,
+        autoSteps: $("autoSteps").checked,
         ing: ingredients,
       },
     },

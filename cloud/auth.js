@@ -40,6 +40,15 @@ function sessionResponse(request, token) {
   return response;
 }
 
+async function countAttempts(db, bucket) {
+  const limit = await db.prepare(`INSERT INTO auth_limits VALUES (?,1,unixepoch()+600)
+    ON CONFLICT(bucket) DO UPDATE SET
+    attempts=CASE WHEN expires<=unixepoch() THEN 1 ELSE attempts+1 END,
+    expires=CASE WHEN expires<=unixepoch() THEN unixepoch()+600 ELSE expires END
+    RETURNING attempts`).bind(bucket).first();
+  return limit.attempts;
+}
+
 async function authenticate(request, env, input, user) {
   const db = env.DB;
   if (input.a === "logout") {
@@ -50,12 +59,7 @@ async function authenticate(request, env, input, user) {
   const username = String(user?.username || input.username || "").trim();
   if (!/^[a-z0-9._-]{3,32}$/i.test(username)) return error("Kullanıcı adı geçersiz.", 400);
   const bucket = await hash((request.headers.get("CF-Connecting-IP") || "local") + ":" + input.a);
-  const limit = await db.prepare(`INSERT INTO auth_limits VALUES (?,1,unixepoch()+600)
-    ON CONFLICT(bucket) DO UPDATE SET
-    attempts=CASE WHEN expires<=unixepoch() THEN 1 ELSE attempts+1 END,
-    expires=CASE WHEN expires<=unixepoch() THEN unixepoch()+600 ELSE expires END
-    RETURNING attempts`).bind(bucket).first();
-  if (limit.attempts > 15) return error("Çok fazla deneme. 10 dakika sonra tekrar dene.", 429);
+  if (await countAttempts(db, bucket) > 15) return error("Çok fazla deneme. 10 dakika sonra tekrar dene.", 429);
   if (input.a === "changePassword") return changePassword(request, db, user, input);
   if (input.a === "loginSalt") {
     const row = await db.prepare("SELECT salt FROM members WHERE username=?").bind(username).first();

@@ -1,88 +1,3 @@
-// Food data per 100 g: name, kcal, protein, fat, carbohydrate, source.
-const nutrientTable = {
-  1: [
-    "Böreklik yufka",
-    242,
-    6.84,
-    0.88,
-    50.11,
-    "https://turkomp.tarimorman.gov.tr/food-yufka-boreklik-cig-690",
-  ],
-  2: [
-    "Nar ekşisi",
-    308,
-    0,
-    0,
-    77,
-    "https://turkomp.tarimorman.gov.tr/food-nar-eksisi-hatay-532",
-  ],
-  3: [
-    "Peynirli ravioli",
-    200,
-    9,
-    2.2,
-    36,
-    "https://dilaragoze.com/besin/peynirli-ravioli/",
-  ],
-  4: ["Risoni (kuru makarna eşdeğeri)", 371, 13.04, 1.51, 74.67, 168927],
-  1001: ["Tereyağı", 717, 0.85, 81.11, 0.06, 173410],
-  1009: ["Cheddar peyniri", 403, 22.87, 33.31, 3.37, 173414],
-  1033: ["Parmesan", 392, 35.75, 25, 3.22, 170848],
-  1053: ["Krema (%36 yağ)", 340, 2.84, 36.08, 2.84, 170859],
-  1116: ["Tam yağlı yoğurt", 61, 3.47, 3.25, 4.66, 171284],
-  1123: ["Yumurta", 143, 12.56, 9.51, 0.72, 171287],
-  1125: ["Yumurta sarısı", 322, 15.86, 26.54, 3.59, 172184],
-  2028: ["Toz kırmızı biber", 282, 14.14, 12.89, 53.99, 171329],
-  2044: ["Fesleğen", 23, 3.15, 0.64, 2.65, 172232],
-  2046: ["Hardal", 60, 3.74, 3.34, 5.83, 172234],
-  2054: ["Kapari", 23, 2.36, 0.86, 4.89, 172238],
-  4053: ["Zeytinyağı", 884, 0, 100, 0, 171413],
-  4584: ["Ayçiçek yağı", 884, 0, 100, 0, 172338],
-  5062: ["Tavuk göğsü (çiğ)", 120, 22.5, 2.62, 0, 171077],
-  5096: ["Tavuk but (kemiksiz, derisiz, çiğ)", 121, 19.66, 4.12, 0, 173627],
-  6168: ["Acı sos", 11, 0.51, 0.37, 1.75, 174527],
-  6194: ["Tavuk suyu", 6, 0.64, 0.21, 0.44, 174536],
-  9003: ["Elma", 52, 0.26, 0.17, 13.81, 171688],
-  9152: ["Limon suyu", 22, 0.35, 0.24, 6.9, 167747],
-  9286: ["Nar taneleri", 83, 1.67, 1.17, 18.7, 169134],
-  11109: ["Lahana", 25, 1.28, 0.1, 5.8, 169975],
-  11124: ["Havuç", 41, 0.93, 0.24, 9.58, 170393],
-  11172: ["Süzülmüş mısır", 67, 2.29, 1.22, 14.34, 169214],
-  11206: ["Salatalık", 10, 0.59, 0.16, 2.16, 169225],
-  11215: ["Sarımsak", 149, 6.36, 0.5, 33.06, 169230],
-  11216: ["Zencefil", 80, 1.82, 0.75, 17.77, 169231],
-  11260: ["Mantar", 22, 3.09, 0.34, 3.26, 169251],
-  11282: ["Soğan", 40, 1.1, 0.1, 9.34, 170000],
-  11291: ["Taze soğan", 32, 1.83, 0.19, 7.34, 170005],
-  11333: ["Yeşil biber", 20, 0.86, 0.17, 4.64, 170427],
-  11352: ["Patates", 77, 2.05, 0.09, 17.49, 170026],
-  11529: ["Domates", 18, 0.88, 0.2, 3.89, 170457],
-  11546: ["Domates salçası", 82, 4.32, 0.47, 18.91, 170459],
-  11677: ["Arpacık soğan", 72, 2.5, 0.1, 16.8, 170499],
-  11821: ["Kapya biber", 26, 0.99, 0.3, 6.03, 170108],
-  11959: ["Roka", 25, 2.58, 0.66, 3.65, 169387],
-  12023: ["Susam", 573, 17.73, 49.67, 23.45, 170150],
-  12155: ["Ceviz", 654, 15.23, 65.21, 13.71, 170187],
-  15119: ["Ton balığı (yağda, süzülmüş)", 198, 29.13, 8.21, 0, 173708],
-  15121: ["Ton balığı (suda, süzülmüş)", 86, 19.44, 0.96, 0, 173709],
-  16123: ["Soya sosu", 53, 8.14, 0.57, 4.93, 174277],
-  19296: ["Bal", 304, 0.3, 0, 82.4, 169640],
-  19335: ["Şeker", 387, 0, 0, 99.98, 169655],
-  20081: ["Un", 364, 10.33, 0.98, 76.31, 168894],
-  168927: ["Makarna (kuru)", 371, 13.04, 1.51, 74.67, 168927],
-  169731: ["Yumurtalı noodle (kuru)", 384, 14.16, 4.44, 71.27, 169731],
-  170110: ["Pişmiş kırmızı biber", 28, 0.92, 0.2, 6.7, 170110],
-  170857: ["Krema (%19 yağ)", 195, 2.96, 19.1, 3.66, 170857],
-  171060: ["Tavuk ciğeri (çiğ)", 119, 16.92, 4.83, 0.73, 171060],
-  171186: ["Sriracha", 93, 1.93, 0.93, 19.16, 171186],
-  171265: ["Tam yağlı süt", 61, 3.15, 3.25, 4.8, 171265],
-  171563: ["Tavuk bulyon", 198, 14.6, 4.7, 23.5, 171563],
-  171796: ["Dana kıyma (%15 yağlı, çiğ)", 215, 18.59, 15, 0, 171796],
-  172239: ["Kuru nane", 285, 19.93, 6.03, 52.04, 172239],
-  173954: ["Vişne", 50, 1, 0.3, 12.18, 173954],
-  174354: ["Kuzu böbreği (çiğ)", 97, 15.74, 2.95, 0.82, 174354],
-  175142: ["Levrek (çiğ fileto)", 97, 18.43, 2, 0, 175142],
-};
 // Ingredient fingerprint -> servings and food weights in grams.
 const profiles = {
   701583294: {
@@ -321,21 +236,25 @@ function nutrientLink(k) {
 }
 
 const nutritionCache = new WeakMap();
-const foodsByName = new Map(Object.entries(nutrientTable).map(
-  ([key, row]) => [row[0].toLocaleLowerCase("tr-TR"), key],
-));
-
 function gramProfile(recipe) {
   const items = [];
-  for (const [name, quantity, unit] of recipe.ing) {
-    const key = foodsByName.get(lower(name.trim()));
-    const grams = Number(quantity.replace(",", "."));
-    if (!key || !/^(g|gr|gram)$/i.test(unit.trim()) ||
-        !Number.isFinite(grams) || grams <= 0) return null;
-    items.push([key, grams]);
+  let estimated = false;
+  for (const [i, row] of recipe.ing.entries()) {
+    const local = localIngredient(row);
+    if (local) {
+      items.push(local);
+      continue;
+    }
+    const estimate = recipe.estimates?.[i];
+    if (!estimate) return null;
+    const [grams, ...values] = estimate;
+    const key = foodsByName.get(foodKey(row[0]));
+    items.push([key || [row[0] + " (Gemini)", ...values], grams]);
+    estimated = true;
   }
-  return { items, servings: Number(recipe.serv) || 1,
-    method: "Malzemeler tablodaki adlarla birebir eşleştirildi. Gram cinsinden miktarlar kullanıldı." };
+  if (!items.length) return null;
+  return { items, servings: Number(recipe.serv) || 1, automatic: true, estimated,
+    method: "Ev ölçüleri malzemeye göre yaklaşık grama çevrilir. Su bardağı 200 ml, yemek kaşığı 15 ml, tatlı kaşığı 10 ml, çay kaşığı 5 ml kabul edilir." };
 }
 
 function profileFor(recipe) {
@@ -353,12 +272,21 @@ function nutrition(id) {
   const profile = profileFor(r);
   if (!profile) return;
   const { items, servings } = profile;
+  const controls = profile.automatic ? items.map(([key, grams], i) =>
+    `<label>${esc(r.ing[i].join(" "))} (g)<input type="number" min="0.001" step="any" required value="${Number(grams.toFixed(5))}"></label>`
+  ).join("") : "";
+  const salmon = profile.automatic && items.some(([key], i) =>
+    key === "175167" && foodKey(r.ing[i].join(" ")).endsWith("dilim"));
   const portions = Number(r.serv) || servings;
 
   modal(`<div class="nutrition"><small>Kalori ve besin değerleri</small><h2>${esc(r.title)}</h2>
 
  <div class="stats" id="stats" aria-live="polite"></div>
  <div class="row portions"><label>Tarif kaç porsiyon?<input id="serves" type="number" step="1" min="1" value="${esc(portions)}"></label><label>Yediğim porsiyon<input id="eaten" type="number" step="0.5" min="0" value="1"></label></div>
+ ${profile.estimated ? "<p>Bazı gram veya besin değerleri Gemini tahminidir.</p>" : ""}
+ ${salmon ? "<p>Tahmini hesapta 1 dilim somon 85 g kabul edildi.</p>" : ""}
+ ${controls ? `<details id="weights"><summary>Malzeme gramlarını düzenle</summary>
+ <p>Her malzemenin toplam gramını gir. Değişiklikler yalnızca bu hesap için geçerli.</p>${controls}</details>` : ""}
  <table class="breakdown">
    <caption>Malzeme başına kalori <small>kcal</small></caption>
    <thead><tr><th scope="col">Malzeme</th><th scope="col">Tarifte</th><th scope="col">Yediğim</th></tr></thead>
@@ -368,8 +296,19 @@ function nutrition(id) {
 
  <details id="sourcePanel"><summary>Hesap yöntemi ve kaynaklar</summary><p>${esc(profile.method)}</p><p class="muted" id="portionMethod"></p><div id="sources"></div></details>
  ${btn("Tarife dön", "show(" + id + ")", "plain")}</div>`);
-  const totals = calculateNutrition(items);
-  const update = () => recalc(totals);
+  let totals = calculateNutrition(items);
+  const update = () => {
+    document.querySelector(".nutrition .breakdown").hidden = !totals;
+    if (totals) recalc(totals);
+    else $("stats").textContent = "Her malzeme için sıfırdan büyük bir gram değeri gir.";
+  };
+  if (controls) $("weights").oninput = () => {
+    const inputs = [...$("weights").querySelectorAll("input")];
+    totals = inputs.every(input => input.validity.valid)
+      ? calculateNutrition(items.map(([key], i) => [key, inputs[i].valueAsNumber]))
+      : null;
+    update();
+  };
   $("serves").oninput = update;
   $("eaten").oninput = update;
   $("sourcePanel").ontoggle = () => renderSources(items);
@@ -397,6 +336,7 @@ function renderSources(items) {
   if (!$("sourcePanel").open || $("sources").hasChildNodes()) return;
   const groups = new Map();
   for (const key of new Set(items.map(([key]) => key))) {
+    if (Array.isArray(key)) continue;
     const name = sourceName(key);
     if (!groups.has(name)) groups.set(name, []);
     groups
@@ -416,7 +356,7 @@ function calculateNutrition(items) {
   // The four nutrient columns are kcal, protein, fat and carbohydrate per 100 g.
   const sums = [0, 0, 0, 0];
   const rows = items.map(([key, grams]) => {
-    const food = nutrientTable[key];
+    const food = Array.isArray(key) ? key : nutrientTable[key];
     if (!food || !Number.isFinite(grams) || grams < 0) return null;
     const factor = grams / 100;
     for (let i = 0; i < sums.length; i++) sums[i] += food[i + 1] * factor;

@@ -203,7 +203,7 @@ async function saveRecipe(db, id, recipe, choice, revision, keepPhoto) {
   } };
 }
 
-async function handleRecipe(db, user, { a, id = 0, data, delta, favorite, revision = null, token, light }) {
+async function handleRecipe(db, user, apiKey, { a, id = 0, data, delta, favorite, revision = null, token, light }) {
   if (a === "state") return listRecipes(db, user, light === true);
   if (!user) return error("Bu işlem için giriş yap.", 401);
   if (a === "trash") {
@@ -217,7 +217,19 @@ async function handleRecipe(db, user, { a, id = 0, data, delta, favorite, revisi
     return error("Geçersiz tarif sürümü.", 400);
   if (!Number.isSafeInteger(id) || id < 0 || (!id && a !== "save"))
     return error("Geçersiz tarif numarası.", 400);
-  if (!user.admin && id && ["save", "delete", "restore"].includes(a)) {
+  let previous;
+  if (id && a === "save") {
+    if (!user.admin && !revision) return error("Sayfayı yenile.", 409);
+    const current = await db.prepare(
+      "SELECT a.member_id, json_remove(k.data,'$.photo') AS recipe FROM kitchen k " +
+      "JOIN authors a ON a.id=k.author_id WHERE k.id=? AND (? IS NULL OR k.revision=?)"
+    ).bind(id, revision, revision).first();
+    if (!current) return revision === null ? error("Tarif bulunamadı.", 404) : error("Kayıt değişti veya bulunamadı.", 409);
+    if (!user.admin && current.member_id !== user.id)
+      return error("Yalnızca kendi tarifini değiştirebilirsin.", 403);
+    previous = JSON.parse(current.recipe);
+  }
+  if (!user.admin && id && ["delete", "restore"].includes(a)) {
     if (a !== "restore" && !revision) return error("Sayfayı yenile.", 409);
     const owner = a === "restore"
       ? await db.prepare("SELECT member_id FROM recipe_trash WHERE id=? AND token=?").bind(id, typeof token === "string" ? token : "").first()
@@ -239,7 +251,9 @@ async function handleRecipe(db, user, { a, id = 0, data, delta, favorite, revisi
       if (data.authorChoice != null && typeof data.authorChoice !== "string")
         return error("Tarif sahibi seçimi geçersiz.", 400);
       const keepPhoto = Boolean(id && data.keepPhoto === true);
+      const warning = await enrichRecipe(db, user, apiKey, recipe, previous, data.autoSteps !== false);
       change = await saveRecipe(db, id, recipe, data.authorChoice, revision, keepPhoto);
+      if (change && warning) change.warning = warning;
       if (change && (keepPhoto || (light && recipe.photo))) {
         change.recipe.photo = "/photo/" + change.recipe.id + "/" + change.recipe.revision;
       }
@@ -362,7 +376,7 @@ export default {
         await env.DB.prepare(sql).bind(value, user.id).run();
         return json({ ok: true });
       }
-      return await handleRecipe(env.DB, user, input);
+      return await handleRecipe(env.DB, user, env.GEMINI_API_KEY, input);
     } catch {
       return error("İşlem tamamlanamadı. Lütfen tekrar dene.", 500);
     }

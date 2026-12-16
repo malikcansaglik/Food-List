@@ -363,6 +363,9 @@ h3 {
   font-size: 14px;
 }
 #toast {
+  pointer-events: none;
+  width: max-content;
+  max-width: 90vw;
   position: fixed;
   bottom: 20px;
   left: 50%;

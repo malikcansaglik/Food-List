@@ -70,7 +70,8 @@ assert.equal(
 );
 assert.equal((await (await send({ a: "delete", id })).json()).deleted, id);
 assert.equal((await send({ a: "delete", id })).status, 404);
-assert.equal(queries.length, 9);
+assert.equal(queries.filter(q => q.includes("json_remove(k.data")).length, 1);
+assert.equal(queries.length, 10);
 assert(!queries.some((q) => q.includes("ORDER BY k.id DESC")));
 queries.length = 0;
 const legacy = await (await send({ a: "save", data, delta: false })).json();
@@ -166,6 +167,44 @@ assert.equal((await restore(expired.token)).status, 409);
 await worker.scheduled({}, env);
 assert.equal(db.prepare("SELECT count(*) AS n FROM recipe_trash").get().n, 0);
 queries.length = 0;
+// Exercise the Worker transport without sending recipes or credentials externally.
+const realFetch = globalThis.fetch;
+let calls = 0;
+try {
+  env.GEMINI_API_KEY = "test-only";
+  globalThis.fetch = async (url, options) => {
+    calls++;
+    assert.equal(options.headers["x-goog-api-key"], "test-only");
+    const payload = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    assert.deepEqual(Object.keys(payload), ["title", "steps", "ing", "missing"]);
+    assert.deepEqual(payload.missing, [1]);
+    const answer = {
+      title: "Deneme", steps: ["Karıştır.", "Pişir."], names: ["Yumurta", "Test unu"],
+      estimates: [[0, 200, 0, 0, 0, 0], [1, 300, 350, 10, 2, 73]],
+    };
+    return Response.json({ candidates: [{ finishReason: "STOP",
+      content: { parts: [{ text: JSON.stringify(answer) }] } }] });
+  };
+  const draft = { ...data, title: "deneme", steps: ["karıştır pişir"],
+    ing: [["Yumurta", "1", "adet"], ["Test unu", "50", "g"]] };
+  const added = (await (await send({ a: "save", data: draft })).json()).recipe;
+  assert.deepEqual(added.steps, ["Karıştır.", "Pişir."]);
+  assert.deepEqual(added.estimates, { 1: [50, 350, 10, 2, 73] });
+  const edited = (await (await send({ a: "save", id: added.id, revision: added.revision,
+    data: { ...added, serv: "3", estimates: {} } })).json()).recipe;
+  assert.deepEqual(edited.estimates, added.estimates);
+  assert.equal(calls, 1);
+  globalThis.fetch = async () => new Response("", { status: 429 });
+  const fallback = await (await send({ a: "save", id: added.id, revision: edited.revision,
+    data: { ...draft, ing: [["Test unu", "20", "g"]] } })).json();
+  assert.ok(fallback.warning);
+  assert.equal(fallback.recipe.estimates, undefined);
+  assert.deepEqual(fallback.recipe.steps, draft.steps);
+  await send({ a: "delete", id: added.id });
+} finally {
+  globalThis.fetch = realFetch;
+  delete env.GEMINI_API_KEY;
+}
 console.log("API PASS");
 if (process.argv.includes("--ui")) {
   const { chromium } = createRequire(import.meta.url)("playwright");
@@ -207,6 +246,13 @@ if (process.argv.includes("--ui")) {
       return [calculateNutrition(profile.items).sums[0], gramProfile({ ing: [["Nar ekşisi", "1", "kaşık"]] })];
     });
     assert.deepEqual(grams, [154, null]);
+    assert.deepEqual(await page.evaluate(() => {
+      const ing = [["Somon", "3", "Dilim"], ["Sarımsak", "2", "Diş"],
+        ["Limon suyu", "Yarım", ""], ["Zeytinyağı", "1", "Yemek Kaşığı"],
+        ["Kekik", "1/2", "çay kaşığı"], ["Yumurta", "1,5", "adet"]];
+      return [gramProfile({ ing }).items.map(item => item[1]),
+        gramProfile({ ing: [...ing, ["Bilinmeyen", "1", "g"]] })];
+    }), [[255, 6, 24, 13.5, 0.5, 66], null]);
     await click("+ Tarif ekle");
     const fill = (name, value) => page.fill('[name="' + name + '"]', value);
     await fill("title", data.title);
@@ -216,6 +262,20 @@ if (process.argv.includes("--ui")) {
     await fill("author", data.author);
     assert.equal(await page.locator("[name=desc]").count(), 0);
     await fill("cat", data.cat);
+    await fill("steps", "1. Suyu ekle. 2. 10 dk. pişir. Servis et.");
+    assert.deepEqual(await page.locator("#stepPreview li").allTextContents(),
+      ["Suyu ekle.", "10 dk. pişir.", "Servis et."]);
+    await page.uncheck("#autoSteps");
+    assert.equal(await page.locator("#stepPreview li").count(), 1);
+    await page.check("#autoSteps");
+    await page.locator("summary").filter({hasText:"Toplu malzeme ekle"}).click();
+    await page.fill("#ingredientText", "• 1,5 yemek kaşığı zeytinyağı\n2 diş sarımsak");
+    await click("Listeye ekle");
+    assert.deepEqual(await page.evaluate(() => rows()),
+      [["zeytinyağı", "1,5", "yemek kaşığı"], ["sarımsak", "2", "diş"]]);
+    await page.locator("#items button").last().click();
+    await page.fill(".item input:nth-child(2)", "");
+    await page.fill(".item input:nth-child(3)", "");
     await fill("steps", "Hazırla");
     await page.fill(".item input:first-child", "Su");
     assert(
