@@ -573,13 +573,14 @@ function playRamen(button) {
   video.scrollIntoView({ block: "nearest" });
 }
 
-function show(id) {
+function show(id, plan) {
   const recipe = find(id);
   if (!recipe) return note("Tarif bulunamadı.");
-  const { cat, serv, title, photo, fav, ing, steps } = recipe;
+  plan ??= portionPlan(recipe);
+  const { cat, title, photo, fav, steps } = recipe;
   modal(`
     <section class="recipeSheet"><div id="detail-${id}"${paintCategory(cat)}>
-      <small class="tag">${esc(cat)}${serv ? " · " + esc(serv) + " porsiyon" : ""}</small>
+      <small class="tag">${esc(cat)}</small>
       <h2>${esc(title)}</h2>
       ${pic(photo)}
       ${byline(recipe)}
@@ -590,11 +591,12 @@ function show(id) {
         ${recipe.canEdit ? btn("Sil", `deleteRecipe(${id})`, "danger") : ""}
       </div>
       ${recipeVideo(id)}
-      ${ingredientList(recipe)}
+      ${ingredientList(recipe, plan)}
       <h3>Yapılışı</h3>
       <ol class="directions">${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>
     </div></section>`);
   bindIngredients(recipe);
+  bindPortions(recipe, plan);
 }
 
 function deleteRecipe(id) {
@@ -749,7 +751,7 @@ function edit(id = 0) {
             !viewer.admin ? "readonly" : 'required maxlength="80" list="authorNames" oninput="updateAuthorChoices()" placeholder="Adınız ve soyadınız"',
           ) +
           `<datalist id="authorNames">${[...new Set(recipes.map(ownerName))].map(name => `<option value="${esc(name)}"></option>`).join("")}</datalist><label hidden>Tarif sahibi · örnek tarif<select id="authorChoice" name="authorChoice"></select></label>` +
-          `<div class="row">${field("cat", "Kategori", r.cat || cat, "text", 'required list="cats"')}${field("serv", "Porsiyon", r.serv, "number", 'min="1"')}</div><datalist id="cats">${[...new Set([...categories, ...recipes.map((x) => x.cat), "Kahvaltı", "Ara öğün", "Tatlı", "Ana yemek"])].map((x) => `<option>${esc(x)}</option>`).join("")}</datalist>${upload()}<h3>Malzemeler</h3>
+          `<div class="row">${field("cat", "Kategori", r.cat || cat, "text", 'required list="cats"')}${field("serv", "Porsiyon", id ? (r.serv || profileFor(r)?.servings || "") : "1", "number", 'min="1"')}</div><datalist id="cats">${[...new Set([...categories, ...recipes.map((x) => x.cat), "Kahvaltı", "Ara öğün", "Tatlı", "Ana yemek"])].map((x) => `<option>${esc(x)}</option>`).join("")}</datalist>${upload()}<h3>Malzemeler</h3>
           <details><summary>Toplu malzeme ekle</summary>
           <label>Her satıra bir malzeme yaz<textarea id="ingredientText" placeholder="2 adet yumurta&#10;1 yemek kaşığı zeytinyağı"></textarea></label>
           ${btn("Listeye ekle", "importIngredients()")}</details>

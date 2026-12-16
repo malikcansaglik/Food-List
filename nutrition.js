@@ -26,6 +26,7 @@ const profiles = {
     ],
   },
   1096192158: {
+    ingredientIndexes: [0, 1, 2, 3, null, 5, 6, 7],
     method:
       "Domates ve salçanın yanında çorbayı koyulaştıran un, tereyağı, tam yağlı süt ve %19 yağlı kremayı hesaba kattık.",
     servings: 6,
@@ -41,6 +42,7 @@ const profiles = {
     ],
   },
   1282297174: {
+    ingredientIndexes: [1, 2, null, 3],
     method:
       "Ravioliyi peynir dolgulu kabul ettik. Ceviz, tereyağı ve kırmızı biberi ayrıca hesapladık. Farklı bir iç harç sonucu değiştirebilir.",
     servings: 2,
@@ -52,6 +54,7 @@ const profiles = {
     ],
   },
   1392081258: {
+    ingredientIndexes: [1, 2, 3, 4, null, 5],
     method:
       "Peynirli raviolinin üzerine domates, taze fesleğen, sarımsak, zeytinyağı ve tereyağıyla hazırlanan sosun değerlerini ekledik.",
     servings: 2,
@@ -78,6 +81,7 @@ const profiles = {
     ],
   },
   1727506741: {
+    ingredientIndexes: [0, 1, 2, 3, 4, 5, 6, 7, 8, null, 9],
     method:
       "Meyve seçeneği olarak elmayı kullandık. Ceviz ve nar tanelerinin yanı sıra nar ekşili, ballı ve hardallı sosu da ekledik.",
     servings: 2,
@@ -115,6 +119,7 @@ const profiles = {
     ],
   },
   2341146825: {
+    ingredientIndexes: [0, null, 2, 1, 3],
     method:
       "Patatesi fırına girmeden önceki ağırlığıyla hesapladık. Zeytinyağı, sarımsak ve parmesan da toplama dahil.",
     servings: 3,
@@ -140,6 +145,7 @@ const profiles = {
     ],
   },
   2704483403: {
+    ingredientIndexes: [0, [3, 4, 5], 1, [6, 7, 8], [9, 10, 11, 12]],
     method:
       "Tavuğun kemiksiz ve derisiz kısmını, yumurtalı noodle’ın kuru ağırlığını kullandık. Tavuk suyu, sebzeler, susam ve sos da toplama dahil.",
     servings: 1,
@@ -160,6 +166,7 @@ const profiles = {
     ],
   },
   2912978434: {
+    ingredientIndexes: [0, 1, 2, 3, 4, null, 5],
     method:
       "Mayonezin yağını hesaplarken ayçiçek yağını esas aldık. Yumurta sarısını, sarımsağı, hardalı, limon suyunu ve Sriracha’yı ayrıca ekledik.",
     servings: 16,
@@ -173,6 +180,7 @@ const profiles = {
     ],
   },
   3655569386: {
+    ingredientIndexes: [0, 4, 5, 6, 7, 8, 9, 10],
     method:
       "Kıymayı çiğ ve %15 yağlı kabul ettik. Kuru makarnaya kıymalı sosun yanı sıra ceviz ve sarımsaklı yoğurdu ekledik.",
     servings: 4,
@@ -191,6 +199,7 @@ const profiles = {
     ],
   },
   3902125067: {
+    ingredientIndexes: [0, 1, 2, 3, null, 4],
     method:
       "Tavuk göğsünü çiğ ağırlığıyla hesapladık. Vişne, bal, soya sosu ve zeytinyağının tamamını sosa dahil ettik.",
     servings: 2,
@@ -267,26 +276,23 @@ function calorieButton(recipe) {
     ? btn("Kalorilerini Gör", `nutrition(${recipe.id})`, "calBtn")
     : "";
 }
-function nutrition(id) {
+function nutrition(id, plan) {
   const r = find(id);
   const profile = profileFor(r);
   if (!profile) return;
-  const { items, servings } = profile;
-  const controls = profile.automatic ? items.map(([key, grams], i) =>
-    `<label>${esc(r.ing[i].join(" "))} (g)<input type="number" min="0.001" step="any" required value="${Number(grams.toFixed(5))}"></label>`
-  ).join("") : "";
+  plan ??= portionPlan(r);
+  const items = portionItems(plan);
   const salmon = profile.automatic && items.some(([key], i) =>
     key === "175167" && foodKey(r.ing[i].join(" ")).endsWith("dilim"));
-  const portions = Number(r.serv) || servings;
+  const portions = plan.count;
 
   modal(`<div class="nutrition"><small>Kalori ve besin değerleri</small><h2>${esc(r.title)}</h2>
 
  <div class="stats" id="stats" aria-live="polite"></div>
- <div class="row portions"><label>Tarif kaç porsiyon?<input id="serves" type="number" step="1" min="1" value="${esc(portions)}"></label><label>Yediğim porsiyon<input id="eaten" type="number" step="0.5" min="0" value="1"></label></div>
+ <div class="row portions"><label>Hazırlanan porsiyon<input id="serves" type="number" step="1" min="1" value="${esc(portions)}"></label><label>Yediğim porsiyon<input id="eaten" type="number" step="0.5" min="0" value="1"></label></div>
  ${profile.estimated ? "<p>Bazı gram veya besin değerleri Gemini tahminidir.</p>" : ""}
  ${salmon ? "<p>Tahmini hesapta 1 dilim somon 85 g kabul edildi.</p>" : ""}
- ${controls ? `<details id="weights"><summary>Malzeme gramlarını düzenle</summary>
- <p>Her malzemenin toplam gramını gir. Değişiklikler yalnızca bu hesap için geçerli.</p>${controls}</details>` : ""}
+ <button type="button" id="editGrams" class="plain">Gramları ayarla</button>
  <table class="breakdown">
    <caption>Malzeme başına kalori <small>kcal</small></caption>
    <thead><tr><th scope="col">Malzeme</th><th scope="col">Tarifte</th><th scope="col">Yediğim</th></tr></thead>
@@ -295,21 +301,20 @@ function nutrition(id) {
  </table>
 
  <details id="sourcePanel"><summary>Hesap yöntemi ve kaynaklar</summary><p>${esc(profile.method)}</p><p class="muted" id="portionMethod"></p><div id="sources"></div></details>
- ${btn("Tarife dön", "show(" + id + ")", "plain")}</div>`);
-  let totals = calculateNutrition(items);
-  const update = () => {
-    document.querySelector(".nutrition .breakdown").hidden = !totals;
-    if (totals) recalc(totals);
-    else $("stats").textContent = "Her malzeme için sıfırdan büyük bir gram değeri gir.";
-  };
-  if (controls) $("weights").oninput = () => {
-    const inputs = [...$("weights").querySelectorAll("input")];
-    totals = inputs.every(input => input.validity.valid)
-      ? calculateNutrition(items.map(([key], i) => [key, inputs[i].valueAsNumber]))
-      : null;
+ <button type="button" class="plain" id="backRecipe">Tarife dön</button></div>`);
+  const update = () => recalc(calculateNutrition(portionItems(plan)));
+  $("serves").oninput = () => {
+    const count = $("serves").valueAsNumber;
+    if (Number.isSafeInteger(count) && count > 0) plan.count = count;
     update();
   };
-  $("serves").oninput = update;
+  $("serves").onblur = () => { $("serves").value = plan.count; update(); };
+  $("backRecipe").onclick = () => show(id, plan);
+  $("editGrams").onclick = () => {
+    show(id, plan);
+    $("weights").open = true;
+    $("weights").scrollIntoView({ block: "nearest" });
+  };
   $("eaten").oninput = update;
   $("sourcePanel").ontoggle = () => renderSources(items);
   update();

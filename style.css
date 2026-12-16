@@ -281,13 +281,30 @@ article {
   color: white;
 }
 dialog {
-  border: 0;
+  --thumb: color-mix(in srgb, var(--accent) 45%, transparent);
+  overscroll-behavior: contain;
+  border: 6px solid transparent;
   border-radius: 23px;
   color: inherit;
   width: min(640px, 96%);
-  padding: 25px;
+  padding: 19px;
   max-height: 92dvh;
 }
+@media (forced-colors: none) {
+  dialog::-webkit-scrollbar { width: 8px; }
+  dialog::-webkit-scrollbar-track { background: transparent; margin-block: 12px; }
+  dialog::-webkit-scrollbar-button { display: none; }
+  dialog::-webkit-scrollbar-thumb {
+    background: var(--thumb);
+    border-radius: 12px;
+    min-height: 44px;
+  }
+  dialog::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+  @supports not selector(::-webkit-scrollbar) {
+    dialog { scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; }
+  }
+}
+dialog[open] { border-color: transparent; }
 dialog::backdrop {
   background: #102d25a6;
 }
@@ -811,8 +828,19 @@ article.foodTone {
   border-radius: 18px;
   padding: 15px 10px;
 }
+.energy > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  margin-block: 6px 12px;
+  font: 500 16px/1.1 system-ui, sans-serif;
+}
 .energy strong {
-  font: bold 44px Georgia;
+  font-size: clamp(34px, 8vw, 44px);
+  font-weight: 700;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -0.035em;
 }
 .macros {
   display: grid;
@@ -1223,7 +1251,7 @@ dialog h2[tabindex="-1"]:focus { outline: none; }
 }
 .directions li:last-child { padding-bottom: 6px; }
 @media (max-width: 500px) {
-  dialog:has(.recipeSheet,.profilePanel) { padding: 18px; }
+  dialog:has(.recipeSheet,.profilePanel) { padding: 12px; }
   .prep { padding: 14px 12px 5px; }
   .prepHint small { font-size: 12px; }
   .recipeActions { display: grid; grid-template-columns: 1fr 1fr; }
@@ -1235,3 +1263,20 @@ dialog h2[tabindex="-1"]:focus { outline: none; }
 
 .passwordPanel .primary { width: 100%; }
 .profilePanel [role="status"] { padding: 12px; background: var(--soft); border-radius: 12px; }
+
+.portionPicker, .gramRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.portionPicker strong, .gramRow span { flex: 1; min-width: 0; }
+.portionPicker button { width: 42px; padding: 0; font-size: 20px; }
+.portionPicker #people, .gramRow input[type=number] {
+  width: 78px;
+  text-align: center;
+  margin: 0;
+}
+.prep #weights { margin-top: 12px; }
+.prep summary, #energyTotal { color: var(--accent); font-weight: 700; }
+.prep summary { cursor: pointer; }

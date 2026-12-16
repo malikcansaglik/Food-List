@@ -240,6 +240,17 @@ if (process.argv.includes("--ui")) {
     await page.goto(origin);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).first().click();
+    const portions = await page.evaluate(() => {
+      const sample = { serv: "2", ing: [["Yumurta", "2", "adet"]] };
+      const plan = portionPlan(sample);
+      const first = portionItems(plan)[0][1];
+      plan.count = 3;
+      const triple = portionItems(plan)[0][1];
+      plan.grams.set(0, 50);
+      return [first, triple, portionItems(plan)[0][1], portionItems(portionPlan(sample))[0][1],
+        scaledQuantity("Bir buçuk", "kaşık", 0.5), scaledQuantity("3–4", "diş", 0.5)];
+    });
+    assert.deepEqual(portions, [44, 132, 150, 44, "0,75 kaşık", "1,5–2 diş"]);
     const grams = await page.evaluate(() => {
       const recipe = { ing: [["Nar ekşisi", "50", "g"]] };
       const profile = profileFor(recipe);
