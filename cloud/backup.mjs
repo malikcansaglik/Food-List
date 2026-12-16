@@ -13,7 +13,7 @@ if (!verifyOnly) {
   mkdirSync(folder, { recursive: true });
   execFileSync(process.execPath, [
     "node_modules/wrangler/bin/wrangler.js", "d1", "export", "yemek-listem",
-    "--remote", "--output", file,
+    "--remote", "--skip-confirmation", "--output", file,
   ], {
     env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: account, WRANGLER_SEND_METRICS: "false" },
     stdio: "inherit",
