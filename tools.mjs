@@ -44,7 +44,7 @@ function deploy() {
   const schema = JSON.parse(cf(["d1", "execute", dbName, "--remote", "--json",
     "--command", "SELECT revision FROM kitchen UNION ALL SELECT revision FROM recipe_trash LIMIT 0"], true));
   if (!schema[0]?.success) throw Error("003-recovery.sql geçişi eksik.");
-  run(["cloud/backup.mjs"]);
+  run(["cloud/require-backup.mjs"]);
   const config = {
     name: "yemek-listem",
     account_id: accountId,

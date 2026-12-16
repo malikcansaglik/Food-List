@@ -1,38 +1,67 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createCipheriv, createDecipheriv, privateDecrypt, publicEncrypt, randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 
-process.chdir(fileURLToPath(new URL("../", import.meta.url)));
-const verifyOnly = process.argv[2] === "--verify";
-const folder = ".local/backups/" + new Date().toISOString().replace(/[:.]/g, "-");
-const file = verifyOnly ? process.argv[3] : folder + "/yemek-listem.sql";
-if (!verifyOnly) {
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID || readFileSync(".local/account-id", "utf8").trim();
-  mkdirSync(folder, { recursive: true });
-  execFileSync(process.execPath, [
-    "node_modules/wrangler/bin/wrangler.js", "d1", "export", "yemek-listem",
-    "--remote", "--skip-confirmation", "--output", file,
-  ], {
-    env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: account, WRANGLER_SEND_METRICS: "false" },
-    stdio: "inherit",
-  });
+function verify(bytes) {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("PRAGMA foreign_keys=OFF");
+    db.exec(bytes.toString("utf8"));
+    db.exec("PRAGMA foreign_keys=ON");
+    if (db.prepare("PRAGMA integrity_check").get().integrity_check !== "ok" ||
+        db.prepare("PRAGMA foreign_key_check").get()) throw Error("Invalid D1 backup");
+    db.prepare("SELECT id, data, fav FROM kitchen LIMIT 1").get();
+  } finally {
+    db.close();
+  }
 }
 
-const bytes = readFileSync(file);
-const hash = createHash("sha256").update(bytes).digest("hex");
-const db = new DatabaseSync(":memory:");
-try {
-  // D1 exports can create child tables before their referenced parents.
-  db.exec("PRAGMA foreign_keys=OFF");
-  db.exec(bytes.toString("utf8"));
-  db.exec("PRAGMA foreign_keys=ON");
-  if (db.prepare("PRAGMA integrity_check").get().integrity_check !== "ok" ||
-      db.prepare("PRAGMA foreign_key_check").get()) throw Error("Yedek bütünlüğü doğrulanamadı.");
-  const stats = db.prepare("SELECT count(*) AS recipes, sum(fav) AS favorites FROM kitchen").get();
-  if (!verifyOnly) writeFileSync(file + ".sha256", hash + "  yemek-listem.sql\n", { flag: "wx" });
-  console.log(file, hash, stats);
-} finally {
-  db.close();
+function encrypt(sql) {
+  const key = randomBytes(32);
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  const wrapped = publicEncrypt({
+    key: readFileSync(new URL("./backup-public.txt", import.meta.url)), oaepHash: "sha256",
+  }, key);
+  const payload = Buffer.concat([cipher.update(sql), cipher.final()]);
+  return Buffer.concat([wrapped, nonce, cipher.getAuthTag(), payload]);
+}
+
+function decrypt(bytes) {
+  const key = privateDecrypt({
+    key: readFileSync(".local/food-list-recovery.pem"), oaepHash: "sha256",
+  }, bytes.subarray(0, 384));
+  const cipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(384, 396));
+  cipher.setAuthTag(bytes.subarray(396, 412));
+  return Buffer.concat([cipher.update(bytes.subarray(412)), cipher.final()]);
+}
+
+const [mode, input, output] = process.argv.slice(2);
+if (mode === "--verify" || mode === "--test" || mode === "--restore") {
+  const bytes = readFileSync(input);
+  const sql = mode === "--restore" ? decrypt(bytes) : bytes;
+  verify(sql);
+  if (mode === "--test" && !decrypt(encrypt(sql)).equals(sql)) throw Error("Round trip failed");
+  if (mode === "--restore" && output) writeFileSync(output, sql, { flag: "wx" });
+  console.log("Backup verified");
+} else {
+  const { GITHUB_ACTIONS, RUNNER_TEMP, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID } = process.env;
+  if (GITHUB_ACTIONS !== "true" || !CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID)
+    throw Error("GitHub Actions and Cloudflare secrets required");
+  const file = join(RUNNER_TEMP, "yemek-listem.sql");
+  try {
+    // Suppress temporary signed download links in public Actions logs.
+    execFileSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js",
+      "d1", "export", "yemek-listem", "--remote", "--skip-confirmation", "--output", file],
+      { stdio: "ignore" });
+    const sql = readFileSync(file);
+    verify(sql);
+    writeFileSync("yemek-listem.sql.enc", encrypt(sql), { flag: "wx" });
+  } catch {
+    throw Error("D1 export or integrity check failed");
+  } finally {
+    try { unlinkSync(file); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  }
 }
