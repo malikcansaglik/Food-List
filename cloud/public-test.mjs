@@ -383,10 +383,12 @@ if (process.argv.includes("--ui")) {
       show(recipe.id);
       return [ingredientDisplayRows(recipe, profile).map(row => [row.name, row.index != null ? profile.items[row.index][1] : null]),
         separateIngredients("Ton balığı (süzülmüş ve ufalanmış)"), separateIngredients("Domates, doğranmış"),
-        splitIngredientRow(["1,5 g tuz, 2 diş sarımsak", "", ""]), splitIngredientRow(["Tuz, karabiber", "1", "kaşık"])];
+        splitIngredientRow(["1,5 g tuz, 2 diş sarımsak", "", ""]), splitIngredientRow(["Tuz, karabiber", "1", "kaşık"]),
+        parseIngredientList("1 su bardağı lahana, havuç"), parseIngredientList("1 yumurta, tuz")];
     });
     assert.deepEqual(separated, [[["Lahana",40],["havuç",40],["mantar",50],["taze soğan beyazı",null]],
-      ["Ton balığı (süzülmüş ve ufalanmış)"], ["Domates, doğranmış"], [["tuz","1,5","g"],["sarımsak","2","diş"]], [["Tuz, karabiber","1","kaşık"]]]);
+      ["Ton balığı (süzülmüş ve ufalanmış)"], ["Domates, doğranmış"], [["tuz","1,5","g"],["sarımsak","2","diş"]], [["Tuz, karabiber","1","kaşık"]],
+      [["lahana, havuç","1","su bardağı"]], [["yumurta","1",""],["tuz","",""]]]);
     assert.deepEqual(await page.locator(".prepItems span").allTextContents(), ["Lahana","Havuç","Mantar","Taze soğan beyazı"]);
     assert.equal(await page.locator(".prepItems input").count(), 4);
     assert.equal(await page.locator(".prepItems strong").last().textContent(), "Miktar belirtilmemiş");

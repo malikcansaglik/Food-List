@@ -214,7 +214,7 @@ for (const [name, key] of Object.entries({
 // Split explicit lists, not preparation notes, alternatives, decimal commas or parentheses.
 function ingredientLine(line) {
   const text = line.trim().replace(/^(?:[-–—•▪*]\s*|\d+[.)]\s+)/u, "");
-  const match = text.match(/^((?:\d+ )?\d+\/\d+|\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+)?|yarım|çeyrek|bir buçuk)(?:\s*(su bardağı|çay bardağı|yemek kaşığı|tatlı kaşığı|çay kaşığı|adet|tane|diş|dilim|paket|kutu|demet|tutam|kase|gram|gr|g|kg|ml|litre|l))?\s+(.+)$/iu);
+  const match = text.match(/^((?:\d+ )?\d+\/\d+|\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+)?|yarım|çeyrek|bir buçuk)(?:\s*(su bardağı|çay bardağı|yemek kaşığı|tatlı kaşığı|çay kaşığı|bardak|kaşık|adet|tane|diş|dilim|paket|kutu|demet|tutam|kase|gram|gr|g|kg|ml|litre|l))?\s+(.+)$/iu);
   return match ? [match[3], match[1], match[2] || ""] : [text, "", ""];
 }
 
@@ -234,7 +234,7 @@ function separateIngredients(name) {
   parts.push(name.slice(start).trim());
   const result = [];
   for (const part of parts.filter(Boolean)) {
-    if (result.length && /^(?:ince|iri|küp|kucuk|ufak|halka|dogranmis|rendelenmis|suzulmus|ufalanmis|ezilmis|haslanmis|yikanmis|soyulmus|istege bagli|arzuya gore)(?:\s|$)/u.test(foodKey(part))) {
+    if (result.length && /^(?:ince|iri|kup|kucuk|ufak|halka|dogranmis|rendelenmis|suzulmus|ufalanmis|ezilmis|haslanmis|yikanmis|soyulmus|istege bagli|arzuya gore)(?:\s|$)/u.test(foodKey(part))) {
       result[result.length - 1] += ", " + part;
       continue;
     }
@@ -249,12 +249,22 @@ function separateIngredients(name) {
   return result.length > 1 ? result : [name];
 }
 
+// Preserve a possibly shared mass/volume if only the first food has a measure.
+function parseIngredientList(line) {
+  const rows = separateIngredients(line).map(ingredientLine);
+  const [name, quantity, unit] = rows[0];
+  if (rows.length > 1 && quantity && rows.slice(1).every(row => !row[1] && !row[2]) &&
+      /^(?:g|gr|gram|kg|ml|l|litre|bardak|kaşık|kase|su bardağı|çay bardağı|yemek kaşığı|tatlı kaşığı|çay kaşığı)$/iu.test(unit))
+    return [[rows.map(row => row[0]).join(", "), quantity, unit]];
+  return rows;
+}
+
 // Save independently specified ingredients separately; never copy a shared measure.
 function splitIngredientRow(row) {
   const [name, quantity, unit] = row;
   const parts = separateIngredients(name);
   if (parts.length === 1 || quantity || unit) return [row];
-  return parts.map(ingredientLine);
+  return parseIngredientList(name);
 }
 
 function ingredientDisplayRows(recipe, profile) {
