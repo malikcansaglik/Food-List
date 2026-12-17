@@ -28,4 +28,4 @@ Codex Cloud veya VS Code zorunlu değildir. Geliştirme kuralları ve beceriler 
 
 GitHub'a kod göndermek veya test çalıştırmak canlı yayını tetiklemez. Yalnızca açık yayın talebiyle [yayın becerisindeki](.agents/skills/food-list-yayin/SKILL.md) test, yedekleme ve doğrulama adımları uygulanır.
 
-Hedef mevcut `yemek-listem` Worker ve D1 bağlantısıdır. Yayın için yetkili terminal ve Cloudflare/GitHub erişimi gerekir. GitHub Actions üzerinden ayrı bir yayın akışı henüz kurulmamıştır. Panelde yapılan kod değişiklikleri sonraki yayında üzerine yazılabilir.
+Hedef mevcut `yemek-listem` Worker ve D1 bağlantısıdır. [Food List release](https://github.com/malikcansaglik/Food-List/actions/workflows/release.yml) akışında **Run workflow** seç, `main` dalını ve yayın onayını seçerek başlat. Akış başarılı test, şifreli D1 yedeği, veri bütünlüğü ve canlı dosya kontrollerini zorunlu tutar. Mevcut Cloudflare Actions gizli değişkenlerinin yayın yetkisi olmalıdır. Panelde yapılan kod değişiklikleri sonraki yayında üzerine yazılabilir.

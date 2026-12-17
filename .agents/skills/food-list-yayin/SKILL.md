@@ -3,12 +3,10 @@ name: food-list-yayin
 description: Food List projesinde “yayınla”, “yayına al”, “canlıya al” veya “yayın döngüsünü çalıştır” isteğiyle test, GitHub gönderimi, GitHub yedeği, mevcut Cloudflare Worker yayını ve veri doğrulamasını yürüt.
 ---
 
-AGENTS.md içindeki “GitHub ve test” adımlarını uygula. GitHub’a gönderim tek başına canlı yayın izni vermez. Test akışı yayın yapmaz. Yayın için mevcut yetkili terminal ortamı ve Cloudflare/GitHub erişimi gerekir; bu erişim yoksa dur ve eksikliği bildir. GitHub Actions üzerinden ayrı yayın akışı henüz yapılandırılmamıştır.
+AGENTS.md içindeki “GitHub ve test” adımlarını uygula. GitHub'a gönderim tek başına canlı yayın izni vermez.
 
-Proje kökünde çalış. Açık yayın talebi tüm akışa yeter. Yalnızca kod düzenleme, analiz veya GitHub gönderimi istendiğinde kapsamı genişletme.
-
-1. git status -sb, git fetch origin main ve git diff ile kapsamı incele. Hedef malikcansaglik/Food-List main ve mevcut yemek-listem Worker ile D1 olmalı. İlgisiz dosya, anahtar, yerel yapılandırma veya veri ekleme. Yeni kaynak oluşturma. Veri silme, taşıma veya şema değişikliği yapma.
-2. Yayınlanacak main commit için Food List tests akışının başarılı olduğunu doğrula. Beceri dizinindeki `scripts/check.ps1` dosyasını referans al. Linux'ta `wrangler.cmd` yerine `node_modules/.bin/wrangler` kullanarak dosyadaki salt okunur D1 sorgusunu aynı hedef ve seçeneklerle çalıştır. Sayımları sakla. Yapılandırma, yetki veya kontrol eksikse yayına geçme.
-3. Yetkili terminalde ortak akışla GitHub main ve HEAD eşitliğini doğrula. Zaten gönderilmiş değişikliği tekrar commit etme. Çalışma dizininde gönderilmemiş değişiklik varsa dağıtma.
-4. node tools.mjs deploy Yayımla çalıştır. Bu komut GitHub Actions üzerinde yeni yedek alıp doğrular. Yedek başarısızsa yayını atlatma. Başarılı olana kadar çalışan komutu izle. Araçları ikinci kez tetikleme.
-5. D1 sorgusunu tekrarla. Linux'ta `scripts/check.ps1` içindeki Live kontrollerini uygula. Uzak main eşitliğini, Wrangler secret list çıktısında GEMINI_API_KEY adının varlığını ve betikteki Node komutuyla canlı dosyaların birebir eşleştiğini doğrula. Önceki sayımlarla karşılaştır. Fark varsa araştır, canlı verilerin üzerine yazma. Değişen özelliği canlıda salt okunur test et. Türkçe olarak site, commit ve yedek bağlantılarını, test sonuçlarını ve varsa belirsizlikleri bildir.
+1. Güncel main commit kimliğini ve başarılı Food List tests sonucunu doğrula. İlgisiz değişiklikleri gönderme; mevcut yemek-listem Worker ve D1 bağlantısını koru.
+2. Yalnızca açık yayın talebinde [Food List release](https://github.com/malikcansaglik/Food-List/actions/workflows/release.yml) akışını main üzerinde, yayın onayıyla bir kez manuel başlat. Akış başlatma aracın yoksa kullanıcıdan GitHub Actions üzerinden Run workflow seçeneğini kullanmasını iste. Otomatik yayın tetikleyicisi oluşturma.
+3. Akış mevcut Cloudflare gizli değişkenlerini ve geçici GitHub token'ını kullanır. main, testler, mevcut Worker/D1 bağlantısı, Gemini anahtarı ve D1 bütünlük sayımları doğrulanmadan yayına geçmez. Mevcut backup.yml akışıyla yeni şifreli yedek alır ve başarılı artefaktı doğrular. Yedek veya kontrol başarısızsa yayını atlatma.
+4. Yayın sonrasında D1 sayımlarını, Gemini anahtarını, main kimliğini ve canlı dosyaları kontrol eder. RELEASE PASS ve başarılı akış sonucu olmadan yayın doğrulandı deme. Fark varsa canlı veriye yazma, nedeni araştır. Yeni kaynak, şema geçişi veya veri silme yapma.
+5. Site, commit, yayın akışı ve yedek bağlantılarını, test sonuçlarını ve kalan riskleri Türkçe bildir. Yetkili yerel terminal kullanılıyorsa mevcut node tools.mjs deploy Yayımla komutu ve scripts/check.ps1 kontrolleri geçerlidir.

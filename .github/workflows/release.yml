@@ -1,0 +1,36 @@
+name: Food List release
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Mevcut yemek-listem Worker için canlı yayın onayı'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: food-list-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'malikcansaglik/Food-List' && github.ref == 'refs/heads/main' && inputs.confirm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - name: Verify, back up, deploy and check live site
+        run: node tools.mjs deploy Yayımla
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CI: 'true'
