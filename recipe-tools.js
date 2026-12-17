@@ -82,24 +82,87 @@ function portionItems(plan) {
     [key, (plan.grams.get(i) ?? grams / plan.base) * plan.count]);
 }
 
-function scaledQuantity(quantity, unit, ratio) {
+// Display estimates only. Keep nutrition and saved weights in grams.
+const kitchenWeights = {
+  1: {piece: 100}, 5062: {piece: 200}, 1009: {slice: 25},
+  11352: {piece: 150}, 174354: {piece: 35}, 1033: {spoon: 5},
+  171796: {cup: 200}, 168927: {cup: 100}, 12155: {piece: 5},
+};
+const kitchenAliases = new Map(Object.entries({
+  yufka: 1, tavuk: 5062, "tavuk gogsu": 5062, misir: 11172,
+  "kirmizi biber": 11821, salca: 11546, "kuzu bobregi": 174354,
+  kiyma: 171796, makarna: 168927, cheddar: 1009,
+}));
+
+function kitchenNumber(n) {
+  const whole = Math.floor(n);
+  const part = n - whole;
+  if (part < 0.001 && whole) return String(whole);
+  if (part > 0.999) return String(whole + 1);
+  const words = new Map([[1/6,"altıda bir"], [0.25,"çeyrek"], [1/3,"üçte bir"],
+    [0.5,"yarım"], [2/3,"üçte iki"], [0.75,"dörtte üç"]]);
+  for (const [fraction, word] of words) {
+    if (Math.abs(part - fraction) < 0.001)
+      return whole ? (fraction === 0.5 ? whole + " buçuk" : whole + " tam " + word) : word;
+  }
+  return n > 0 && n < 0.005 ? "0,01’den az" : portionFormat.format(n);
+}
+
+function kitchenRange(amounts, label) {
+  let values = amounts;
+  if (amounts.length === 2 && amounts[0] >= 1 && /^(adet|tane)$/.test(foodKey(label)))
+    values = [Math.floor(amounts[0]), Math.ceil(amounts[1])];
+  const numbers = [...new Set(values.map(kitchenNumber))];
+  const joiner = values[1] - values[0] <= 1 ? " veya " : " ila ";
+  return [numbers.join(joiner), label].filter(Boolean).join(" ");
+}
+
+function kitchenWeight(name, amounts, key) {
+  const ingredient = foodKey(name).replace(/\s*\(.*$/, "");
+  const id = kitchenAliases.get(ingredient) ?? foodsByName.get(ingredient) ?? key;
+  const weights = kitchenWeights[id] ?? foodWeights[id] ?? {};
+  const largest = Math.max(...amounts);
+  if (!largest) return "0";
+  const spoon = weights.spoon || weights.cup / 16 || weights.tsp * 3;
+  const piece = weights.clove || weights.piece || weights.slice;
+  let size = piece;
+  let label = weights.clove ? "diş" : weights.piece ? "adet" : "dilim";
+  if (!piece || (largest < piece / 5 && spoon)) {
+    if (largest >= spoon * 6 && weights.cup) {
+      size = weights.cup * 200 / 240;
+      label = "su bardağı";
+    } else if (largest < spoon * 0.7) {
+      size = weights.tsp || spoon / 3;
+      label = "çay kaşığı";
+    } else {
+      size = spoon;
+      label = "yemek kaşığı";
+    }
+  }
+  if (!size) return null;
+  const values = amounts.map(g => {
+    const n = g / size;
+    if (n < 0.125) return n;
+    const subdivisions = n >= 1.75 ? 2 : n < 0.2 ? 6 : 4;
+    return Math.round(n * subdivisions) / subdivisions;
+  });
+  return kitchenRange(values, label);
+}
+
+function scaledQuantity(quantity, unit, ratio, name, key) {
   if (!quantity) return unit;
-  const [value, measure] = splitMeasure(quantity, unit);
+  const fractions = {"¼":"1/4", "½":"1/2", "¾":"3/4", "⅓":"1/3", "⅔":"2/3"};
+  const input = quantity.replace(/^≈\s*/, "").replace(/[¼½¾⅓⅔]/g, part => " " + fractions[part]).trim();
+  const [value, measure] = splitMeasure(input, unit);
   const amounts = value.split(/\s*(?:–|-| ila )\s*/).map(part => parseAmount(part) * ratio);
   if (!amounts.every(Number.isFinite))
     return [quantity, unit, ratio === 1 ? "" : "(orijinal)"].filter(Boolean).join(" ");
-  let label = measure;
-  if (foodKey(label) === "yemek kasigi" && amounts.every(n => n < 1 && Number.isInteger(n * 3))) {
-    label = "çay kaşığı";
-    amounts.forEach((n, i) => amounts[i] = n * 3);
-  }
-  function display(n) {
-    const fraction = {2:"⅙",3:"¼",4:"⅓",6:"½",8:"⅔",9:"¾",10:"⅚"}[Number(((n % 1)*12).toFixed(6))];
-    if (fraction && !["ml","g","gr","gram"].includes(foodKey(label)))
-      return (Math.floor(n) || "") + fraction;
-    return n > 0 && n < 0.005 ? "<0,01" : portionFormat.format(n);
-  }
-  return [foodKey(quantity).startsWith("yaklasik ") ? "≈" : "", amounts.map(display).join("–"), label].filter(Boolean).join(" ");
+  const normalized = foodKey(measure);
+  if (name && /^(g|gr\.?|gram|kg|kilogram)$/.test(normalized))
+    return kitchenWeight(name, amounts.map(n => normalized.startsWith("k") ? n * 1000 : n), key);
+  if (normalized === "yemek kasigi" && amounts.every(n => n < 1 && Number.isInteger(n * 3)))
+    return kitchenRange(amounts.map(n => n * 3), "çay kaşığı");
+  return kitchenRange(amounts, measure);
 }
 
 function portionPanel(plan) {
@@ -109,7 +172,7 @@ function portionPanel(plan) {
     <input aria-label="Kişi sayısı" type="number" required id="people" min="1" step="1" value="${plan.count}">
     <button type="button" id="more" aria-label="Porsiyonu artır">+</button>
   </div>
-  <small class="muted">Orijinal tarif ${plan.base} kişilik. Değişiklikler yalnızca sana görünür.</small>
+  <small class="muted">Orijinal tarif ${plan.base} kişilik. Ev ölçüleri yaklaşıktır. Değişiklikler yalnızca sana görünür.</small>
   <div class="portionButtons">
     ${viewer ? '<button type="button" id="savePortions">Ölçülerimi kaydet</button>' : ""}
     <button type="button" id="defaultPortions" class="plain">Tek kişiliğe dön</button>
@@ -147,22 +210,34 @@ function bindPortions(recipe, plan) {
       const step = adjustText(recipe.steps[i]);
       if (line.textContent !== step) line.textContent = step;
     });
+    const details = $("exactMeasures");
+    const list = details.querySelector("ul");
+    list.replaceChildren();
+    function exact(name, amount) {
+      const item = document.createElement("li");
+      item.textContent = name + " · " + amount;
+      list.append(item);
+      return "Diğer ölçülere bak";
+    }
     recipe.ing.forEach(([name, quantity, unit], i) => {
       if (lastCount !== plan.count && /\d|yarım/i.test(name)) labels[i].previousElementSibling.textContent = adjustText(name);
       const map = plan.profile?.ingredientIndexes;
       const index = map ? map[i] : i;
-      const standard = scaledQuantity(quantity, unit, ratio);
-      const amount = parseAmount(quantity) * ratio;
-      const useGrams = /^(paket|kutu|adet)$/i.test(unit) && amount < 1 && ![0.25, 0.5, 0.75].includes(amount);
-      if (Array.isArray(index)) {
-        labels[i].textContent = index.map(j => {
-          const [key, grams] = items[j];
-          return nutrientTable[key][0] + " " + portionFormat.format(grams) + " g";
-        }).join(" · ");
-      } else if (items[index] && (!quantity || plan.grams.has(index) || useGrams)) {
-        labels[i].textContent = "≈ " + portionFormat.format(items[index][1]) + " g";
-      } else labels[i].textContent = standard;
+      const weightLabel = j => {
+        const [key, grams] = items[j];
+        const ingredient = Array.isArray(key) ? key[0] : nutrientTable[key][0];
+        return kitchenWeight(ingredient, [grams], key);
+      };
+      const group = Array.isArray(index);
+      const custom = !group && items[index] && (!quantity || plan.grams.has(index));
+      const amount = group ? index.map(j => {
+        const ingredient = nutrientTable[items[j][0]][0];
+        return ingredient + " " + (weightLabel(j) ?? exact(ingredient, portionFormat.format(items[j][1]) + " g"));
+      }).join(" · ") : custom ? weightLabel(index) : scaledQuantity(quantity, unit, ratio, name, items[index]?.[0]);
+      labels[i].textContent = amount ?? exact(name, custom
+        ? portionFormat.format(items[index][1]) + " g" : scaledQuantity(quantity, unit, ratio));
     });
+    details.hidden = !list.childElementCount;
     lastCount = plan.count;
     if (!plan.profile) return;
     weights.forEach((input, i) => input.value = Number(items[i][1].toFixed(4)));
@@ -207,7 +282,8 @@ function ingredientList(recipe, plan) {
       <span role="status" id="prepCount"></span></div>
     ${portionPanel(plan)}
     ${incompleteNote(recipe)}
-    ${plan.profile ? '<p id="energyTotal" role="status"></p><small id="adjusted" hidden>Özel gramlar etkin. ≈ işareti tahmini ölçüleri gösterir.</small>' : ""}
+    <details id="exactMeasures" hidden><summary>Diğer ölçüler</summary><ul></ul></details>
+    ${plan.profile ? '<p id="energyTotal" role="status"></p><small id="adjusted" hidden>Özel ölçülerin etkin.</small>' : ""}
     <div class="prepTrack"><i id="prepBar"></i></div>
     <div class="prepHint"><small class="muted">Hazırladığın malzemeleri işaretle.</small>
       <button type="button" class="plain" id="resetPrep">Sıfırla</button></div>

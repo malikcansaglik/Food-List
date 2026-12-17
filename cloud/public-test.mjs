@@ -358,6 +358,15 @@ if (process.argv.includes("--ui")) {
       const profile = profileFor(recipe);
       return [profile.estimated, calculateNutrition(profile.items).rows[0].name];
     }), [true, "Sıvı yağ"]);
+    assert.deepEqual(await page.evaluate(() => [
+      scaledQuantity("2⅔–3", "adet", 1, "Kuzu böbreği"),
+      scaledQuantity("1/2", "", 1, "Limon"),
+      scaledQuantity("8–9", "adet", 1/3, "Kuzu böbreği"),
+      scaledQuantity("20", "g", 1, "Mısır"),
+      scaledQuantity("3", "gram", 0.5, "Sarımsak"),
+      scaledQuantity("50", "g", 1, "Yufka"),
+      scaledQuantity("27,5", "g", 1, "Soğan"),
+    ]), ["2 veya 3 adet", "yarım", "2 veya 3 adet", "2 yemek kaşığı", "yarım diş", "yarım adet", "çeyrek adet"]);
     const portions = await page.evaluate(() => {
       const sample = { serv: "2", ing: [["Yumurta", "2", "adet"]] };
       const plan = portionPlan(sample);
@@ -368,7 +377,7 @@ if (process.argv.includes("--ui")) {
       return [first, triple, portionItems(plan)[0][1], portionItems(portionPlan(sample))[0][1],
         scaledQuantity("Bir buçuk", "kaşık", 0.5), scaledQuantity("3–4", "diş", 0.5)];
     });
-    assert.deepEqual(portions, [44, 132, 150, 44, "¾ kaşık", "1½–2 diş"]);
+    assert.deepEqual(portions, [44, 132, 150, 44, "dörtte üç kaşık", "1 buçuk veya 2 diş"]);
     const grams = await page.evaluate(() => {
       const recipe = { ing: [["Nar ekşisi", "50", "g"]] };
       const profile = profileFor(recipe);
