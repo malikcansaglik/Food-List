@@ -276,6 +276,31 @@ try {
   assert.ok(fallback.warning);
   assert.equal(fallback.recipe.estimates, undefined);
   assert.deepEqual(fallback.recipe.steps, draft.steps);
+  const readSaved = () => db.prepare("SELECT data, revision, author_id, fav FROM kitchen WHERE id=?").get(added.id);
+  const before = readSaved();
+  const requests = [];
+  let revised = ["Bir kaşık sıvı yağı tavaya ekleyin.", "3 yumurtayı kırıp karıştırın."];
+  globalThis.fetch = async (_, options) => {
+    requests.push(JSON.parse(JSON.parse(options.body).contents[0].parts[0].text));
+    return Response.json({candidates:[{finishReason:"STOP", content:{
+      parts:[{text:JSON.stringify({steps:revised})}]
+    }}]});
+  };
+  await worker.scheduled({}, env);
+  assert.deepEqual(JSON.parse(readSaved().data).steps, draft.steps);
+  assert.equal(readSaved().revision, before.revision);
+  db.prepare("UPDATE kitchen SET data=json_remove(data,'$.directionsAttempt') WHERE id=?").run(added.id);
+  revised = added.steps;
+  await worker.scheduled({}, env);
+  await worker.scheduled({}, env);
+  assert.equal(requests.filter(r => r.steps[0] === draft.steps[0]).length, 2);
+  assert.deepEqual(requests.find(r => r.steps[0] === draft.steps[0]),
+    {title:"", steps:draft.steps, ing:[], missing:[]});
+  const after = readSaved();
+  assert.equal(after.revision, before.revision + 1);
+  assert.equal(after.author_id, before.author_id);
+  assert.equal(after.fav, before.fav);
+  assert.deepEqual(JSON.parse(after.data), {...JSON.parse(before.data), steps:revised, directionsEdited:true});
   await send({ a: "delete", id: added.id });
 } finally {
   globalThis.fetch = realFetch;

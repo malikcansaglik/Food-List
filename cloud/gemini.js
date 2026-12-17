@@ -78,13 +78,16 @@ function validEstimate(values) {
     Math.abs(kcal - 4 * (protein + carbs) - 9 * fat) <= Math.max(25, kcal * 0.3);
 }
 
-function applyGemini(recipe, result, missing, autoSteps) {
+function applyGemini(recipe, result, missing, autoSteps, needsEditing) {
   const { title, steps, names, estimates } = result;
   if (!Array.isArray(steps) || !steps.length || !steps.every(text) ||
       !Array.isArray(names) || names.length !== recipe.ing.length ||
       !Array.isArray(estimates)) throw Error("Invalid response");
   if (spellingOnly(recipe.title, title)) recipe.title = title.trim();
-  if (safeDirections(recipe.steps, steps, autoSteps)) recipe.steps = steps.map(s => s.trim());
+  if (needsEditing && safeDirections(recipe.steps, steps, autoSteps)) {
+    recipe.steps = steps.map(s => s.trim());
+    recipe.directionsEdited = true;
+  }
   for (const [i, row] of recipe.ing.entries()) {
     if (!foodsByName.has(foodKey(row[0])) && spellingOnly(row[0], names[i]))
       row[0] = names[i].trim();
@@ -133,7 +136,9 @@ async function cachedFoods(db, recipe, missing) {
 
 async function enrichRecipe(db, user, key, recipe, previous, autoSteps, retry) {
   const { title, steps, ing } = recipe;
-  const sameText = previous?.title === title && JSON.stringify(previous.steps) === JSON.stringify(steps);
+  const sameSteps = previous && JSON.stringify(previous.steps) === JSON.stringify(steps);
+  if (sameSteps && previous.directionsEdited === true) recipe.directionsEdited = true;
+  const sameText = previous?.title === title && sameSteps;
   if (!retry && sameText && JSON.stringify(previous.ing) === JSON.stringify(ing)) return;
   const plan = nutritionPlan(recipe);
   const missing = new Set((plan.missing || []).filter(i => ing[i][1]));
@@ -146,10 +151,7 @@ async function enrichRecipe(db, user, key, recipe, previous, autoSteps, retry) {
     if (!missing.size && !needsEditing) return nutritionPlan(recipe).missing?.length ? incomplete : undefined;
     if (!key) return "Gemini yapılandırılmadı. Yerel hesap kullanıldı.";
     if (await countAttempts(db, "recipe-ai:" + user.id) > 10) return "Gemini istek sınırına ulaşıldı. Yerel hesap kullanıldı.";
-    const budget = await db.prepare(`INSERT INTO auth_limits VALUES (?,1,unixepoch()+86400)
-      ON CONFLICT(bucket) DO UPDATE SET attempts=attempts+1 RETURNING attempts`)
-      .bind("gemini:" + Math.floor(Date.now()/86400000)).first();
-    if (budget.attempts > 100) return "Günlük Gemini sınırına ulaşıldı. Yerel hesap kullanıldı.";
+    if (!await reserveGeminiCall(db)) return "Günlük Gemini sınırına ulaşıldı. Yerel hesap kullanıldı.";
     const indexes = needsEditing ? ing.map((_, i) => i) : [...missing];
     const payload = JSON.stringify({
       title: needsEditing ? title : "", steps: needsEditing ? steps : [],
@@ -163,7 +165,7 @@ async function enrichRecipe(db, user, key, recipe, previous, autoSteps, retry) {
       result.names = ing.map(row => row[0]);
       result.estimates = result.estimates.filter(Array.isArray).map(([i, ...v]) => [indexes[i], ...v]);
     }
-    applyGemini(recipe, result, missing, autoSteps);
+    applyGemini(recipe, result, missing, autoSteps, needsEditing);
     const fresh = [];
     for (const i of missing) {
       const values = recipe.estimates?.[i];
@@ -176,5 +178,50 @@ async function enrichRecipe(db, user, key, recipe, previous, autoSteps, retry) {
     if (nutritionPlan(recipe).missing?.length) return incomplete;
   } catch {
     return "Gemini işlemi tamamlanamadı. Mevcut bilgiler korundu.";
+  }
+}
+
+async function reserveGeminiCall(db) {
+  const budget = await db.prepare(`INSERT INTO auth_limits VALUES (?,1,unixepoch()+86400)
+      ON CONFLICT(bucket) DO UPDATE SET attempts=attempts+1 RETURNING attempts`)
+      .bind("gemini:" + Math.floor(Date.now()/86400000)).first();
+  return budget.attempts <= 100;
+}
+
+// Process older recipes and saves that missed Gemini, sharing the daily quota.
+async function polishPendingDirections(db, key) {
+  if (!key) return;
+  const { results } = await db.prepare(`
+    SELECT id, revision, json_extract(data, '$.steps') AS steps
+    FROM kitchen WHERE json_extract(data, '$.directionsEdited') IS NOT 1
+      AND coalesce(json_extract(data, '$.directionsAttempt'), 0) < unixepoch()-3600
+    ORDER BY coalesce(json_extract(data, '$.directionsAttempt'), 0), id LIMIT 10
+  `).all();
+  for (const row of results) {
+    const steps = JSON.parse(row.steps);
+    if (!await reserveGeminiCall(db)) break;
+    // Rotate failures to the back and prevent a concurrent run from claiming the same revision.
+    const claim = await db.prepare(`
+      UPDATE kitchen SET data=json_set(data, '$.directionsAttempt', unixepoch())
+      WHERE id=? AND revision=? AND json_extract(data, '$.directionsEdited') IS NOT 1
+        AND coalesce(json_extract(data, '$.directionsAttempt'), 0) < unixepoch()-3600
+      RETURNING id
+    `).bind(row.id, row.revision).first();
+    if (!claim) continue;
+    let corrected;
+    try {
+      const result = await requestGemini(key, JSON.stringify({title:"", steps, ing:[], missing:[]}));
+      if (!safeDirections(steps, result.steps, false)) continue;
+      corrected = result.steps.map(step => step.trim());
+    } catch {
+      console.warn("Gemini hazırlık adımlarını işleyemedi", row.id);
+      continue;
+    }
+    const changed = JSON.stringify(steps) !== JSON.stringify(corrected);
+    await db.prepare(`
+      UPDATE kitchen SET data=json_set(json_remove(data, '$.directionsAttempt'),
+        '$.steps', json(?), '$.directionsEdited', json('true')), revision=revision+?
+      WHERE id=? AND revision=?
+    `).bind(JSON.stringify(corrected), Number(changed), row.id, row.revision).run();
   }
 }

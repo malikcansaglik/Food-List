@@ -151,7 +151,7 @@ async function servePhoto(db, id, revision) {
 }
 
 function recipeFromRow(row) {
-  const { desc, ...recipe } = JSON.parse(row.data);
+  const { desc, directionsEdited, directionsAttempt, ...recipe } = JSON.parse(row.data);
   return { ...recipe, cat: categoryName(recipe.cat), revision: row.revision, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav) };
 }
 
@@ -227,8 +227,9 @@ async function saveRecipe(db, id, recipe, choice, revision, keepPhoto, requestKe
   const row = statements.length === 1 ? await write.first()
     : (await db.batch(statements))[selected ? 0 : 1].results[0];
   if (!row) return undefined;
+  const { directionsEdited, ...visibleRecipe } = recipe;
   return { recipe: {
-    ...recipe, revision: row.revision, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav),
+    ...visibleRecipe, revision: row.revision, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav),
   } };
 }
 
@@ -362,6 +363,7 @@ export default {
   async scheduled(event, env) {
     await env.DB.batch(["member_sessions", "auth_limits", "recipe_trash", "recipe_requests", "food_cache"]
       .map(table => env.DB.prepare("DELETE FROM " + table + " WHERE expires <= unixepoch()")));
+    await polishPendingDirections(env.DB, env.GEMINI_API_KEY);
   },
   async fetch(request, env) {
     const url = new URL(request.url);
