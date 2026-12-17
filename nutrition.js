@@ -15,7 +15,7 @@ function profileFor(recipe) {
 function incompleteNote(recipe) {
   const missing = profileFor(recipe).missing;
   if (!missing?.length) return "";
-  const names = missing.map(i => esc(recipe.ing[i][0])).join(", ");
+  const names = missing.map(i => esc(displayCase(recipe.ing[i][0]))).join(", ");
   return `<p class="missingFood">Hesaba katılmayanlar · ${names}. Miktar ve birimi kontrol et.</p>`;
 }
 function calorieButton(recipe) {
@@ -33,7 +33,7 @@ function nutrition(id, plan) {
   const salmon = r.ing.some(row => foodsByName.get(foodKey(row[0])) === "175167" && foodKey(row.join(" ")).endsWith("dilim"));
   const portions = plan.count;
 
-  modal(`<div class="nutrition"><small>Kalori ve besin değerleri</small><h2>${esc(r.title)}</h2>
+  modal(`<div class="nutrition"><small>Kalori ve besin değerleri</small><h2>${esc(displayCase(r.title))}</h2>
 
  ${incompleteNote(r)}
  <div class="stats" id="stats" aria-live="polite"></div>
@@ -95,7 +95,7 @@ function renderSources(items) {
     groups
       .get(name)
       .push(
-        `<a target="_blank" rel="noreferrer" href="${nutrientLink(key)}">${esc(nutrientTable[key][0])} ↗</a>`,
+        `<a target="_blank" rel="noreferrer" href="${nutrientLink(key)}">${esc(displayCase(nutrientTable[key][0]))} ↗</a>`,
       );
   }
   $("sources").innerHTML = Array.from(
@@ -133,7 +133,7 @@ function renderBreakdown(rows, share, total) {
     set(
       label,
       item
-        ? `${item.name} · ${portionFormat.format(item.grams)} g`
+        ? `${displayCase(item.name)} · ${portionFormat.format(item.grams)} g`
         : "Malzeme veya gram eksik",
     );
     set(full, item ? energyFormat.format(item.kcal) : "—");

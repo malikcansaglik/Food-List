@@ -194,6 +194,11 @@ const foodWeights = {
   173647: {cup: 240},
 };
 
+// Capitalize standalone display text in Turkish without changing stored data or identifiers.
+const displayCase = value => String(value ?? "").trim().replace(
+  /^([("'“‘]*)(\p{L})/u, (_, prefix, letter) => prefix + letter.toLocaleUpperCase("tr-TR"),
+);
+const displayMeasure = value => displayCase(String(value ?? "").toLocaleLowerCase("tr-TR"));
 const foodKey = value => value.toLocaleLowerCase("tr-TR").normalize("NFD")
   .replace(/\p{M}/gu, "").replaceAll("ı", "i").trim().replace(/\s+/g, " ");
 const foodsByName = new Map(Object.entries(nutrientTable).map(

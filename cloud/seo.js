@@ -25,11 +25,13 @@ async function publicRoute(path, db) {
     .bind(Number(match[1])).first();
   if (!row) return error("Tarif bulunamadı.", 404);
   const r = JSON.parse(row.data);
-  r.steps = r.steps.flatMap(recipeSteps);
+  r.steps = r.steps.flatMap(recipeSteps).map(displayCase);
+  r.title = displayCase(r.title);
+  r.cat = displayCase(r.cat);
   const url = siteOrigin + path;
   const title = r.title + " tarifi | Malikcan Sağlık Food List";
   const description = r.title + " için malzemeler ve adım adım yapılışı. Porsiyonu seç, ölçüleri ayarla ve tarifi hazırla.";
-  const ingredients = r.ing.map(([name, q, unit]) => [q, unit, name].filter(value => value !== null && value !== undefined && value !== "").join(" "));
+  const ingredients = r.ing.map(([name, q, unit]) => displayCase([q, unit, name].filter(value => value !== null && value !== undefined && value !== "").join(" ")));
   const image = row.photo ? siteOrigin + "/photo/" + row.id + "/" + row.revision : undefined;
   const schema = {
     "@context": "https://schema.org", "@type": "Recipe", url, name: r.title, description,

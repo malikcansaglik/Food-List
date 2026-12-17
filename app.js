@@ -359,7 +359,7 @@ function renderRoute() {
   const target = mine ? "/tariflerim" : author ? authorLink(author) : favorite ? "/favoriler" : "/";
   if (legacy || location.pathname !== target)
     history.replaceState(null, "", target);
-  const label = author ? ownerName(author) : "";
+  const label = author ? displayCase(ownerName(author)) : "";
   document.title = (label || (mine ? "Tariflerim" : favorite ? "Favoriler" : "Yemek Tarifleri ve Porsiyon Hesaplama")) + " | Malikcan Sağlık Food List";
   renderPage(mine ? "Tariflerim" : author ? "Yazar" : favorite ? "Favoriler" : "Tüm Tarifler", label);
   if (!author && path.startsWith(prefix))
@@ -469,13 +469,13 @@ function paintCategory(c) {
 }
 function filterChip(x) {
   const k = x === cat;
-  return `<button type="button" ${paintCategory(x).replace("foodTone", k ? "foodTone active" : "foodTone") || 'class="' + (k ? "active" : "") + '"'} aria-pressed="${k}" onclick="cat=${esc(JSON.stringify(x))};cards()">${esc(x || "Tümü")}</button>`;
+  return `<button type="button" ${paintCategory(x).replace("foodTone", k ? "foodTone active" : "foodTone") || 'class="' + (k ? "active" : "") + '"'} aria-pressed="${k}" onclick="cat=${esc(JSON.stringify(x))};cards()">${esc(displayCase(x || "Tümü"))}</button>`;
 }
 function ownerName(recipe) {
   return recipe.author?.trim() || "Malikcan Sağlık";
 }
 function byline(recipe) {
-  return `<a class="byline" href="${esc(authorLink(recipe))}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2" stroke-linecap="round"/></svg><span>Tarif sahibi <strong>${esc(ownerName(recipe))}</strong></span></a>`;
+  return `<a class="byline" href="${esc(authorLink(recipe))}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2" stroke-linecap="round"/></svg><span>Tarif sahibi <strong>${esc(displayCase(ownerName(recipe)))}</strong></span></a>`;
 }
 
 function clearFilters() {
@@ -566,10 +566,10 @@ function card(recipe) {
   return `<article${paintCategory(cat)}><div class="cardHeading">
     ${pic(photo)}
     <div class="row">
-      <span class="tag grow">${esc(cat)}</span>
-      <button id="star-${id}" class="plain" aria-label="${esc(title)} favorisi" aria-pressed="${fav}" onclick="react(${id},false)">${fav ? "★" : "☆"}</button>
+      <span class="tag grow">${esc(displayCase(cat))}</span>
+      <button id="star-${id}" class="plain" aria-label="${esc(displayCase(title))} favorisi" aria-pressed="${fav}" onclick="react(${id},false)">${fav ? "★" : "☆"}</button>
     </div>
-    <h3><a class="recipeLink" href="/tarif/${id}">${esc(title)}</a></h3></div>
+    <h3><a class="recipeLink" href="/tarif/${id}">${esc(displayCase(title))}</a></h3></div>
     ${byline(recipe)}
     <span class="muted cardmeta">${ing.length} malzeme · ${steps?.length ?? recipe.stepCount} adım</span>
     <div class="foot row">
@@ -639,8 +639,8 @@ function show(id, plan) {
   const { cat, title, photo, fav, steps } = recipe;
   modal(`
     <section class="recipeSheet"><div id="detail-${id}"${paintCategory(cat)}>
-      <small class="tag">${esc(cat)}</small>
-      <h2>${esc(title)}</h2>
+      <small class="tag">${esc(displayCase(cat))}</small>
+      <h2>${esc(displayCase(title))}</h2>
       ${pic(photo)}
       ${byline(recipe)}
       <div class="row recipeActions">
@@ -652,7 +652,7 @@ function show(id, plan) {
       ${recipeVideo(id)}
       ${ingredientList(recipe, plan)}
       <h3>Yapılışı</h3>
-      <ol class="directions">${steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>
+      <ol class="directions">${steps.map((step) => `<li>${esc(displayCase(step))}</li>`).join("")}</ol>
     </div></section>`);
   bindIngredients(recipe);
   bindPortions(recipe, plan);

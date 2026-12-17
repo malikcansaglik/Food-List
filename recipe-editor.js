@@ -76,7 +76,7 @@ function updateAuthorChoices() {
   choices.parentElement.hidden = !matches.size;
   if (!matches.size) return;
   for (const [slug, title] of matches)
-    choices.add(new Option(title + " · " + slug, slug));
+    choices.add(new Option(displayCase(title) + " · " + slug, slug));
   choices.add(new Option("Aynı isimde farklı bir kişi", "+"));
   if (viewer.admin && authorKey(viewer.name) === key && !matches.has(viewer.slug)) {
     choices.add(new Option("Kendi hesabım · " + viewer.slug, viewer.slug), 0);
@@ -94,7 +94,7 @@ function previewSteps() {
   const steps = recipeSteps(text);
   $("stepPreview").replaceChildren(...steps.map(step => {
     const item = document.createElement("li");
-    item.textContent = step;
+    item.textContent = displayCase(step);
     return item;
   }));
   $("stepPreview").hidden = steps.length < 2;

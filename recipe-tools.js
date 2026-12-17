@@ -11,7 +11,7 @@ async function openTrash() {
     for (const item of items) {
       const section = document.createElement("section");
       section.className = "panel trashRow";
-      section.innerHTML = `<strong>${esc(item.title)}</strong><p>${esc(item.name)}</p>
+      section.innerHTML = `<strong>${esc(displayCase(item.title))}</strong><p>${esc(item.name)}</p>
         <p>Son gün · ${date.format(item.expires * 1000)}</p>
         <button class="primary" type="button">Geri yükle</button>`;
       section.querySelector("button").onclick = () =>
@@ -180,8 +180,8 @@ function portionPanel(plan) {
   <small id="portionStatus" role="status">${plan.saved ? "Bu tarayıcıda profiline kaydettiğin ölçüler kullanılıyor." : ""}</small>
   ${plan.profile ? `<details id="weights"><summary>Gramları ayarla</summary>
     <p class="muted">Seçilen kişi sayısı için tahmini toplam gramlar. Yaptığın değişiklikler kalori hesabına yansır.</p>
-    ${plan.profile.items.map(([key], i) => `<label class="gramRow"><span>${esc(Array.isArray(key) ? key[0] : nutrientTable[key][0])}</span>
-      <input type="number" step="any" min="0" required aria-label="${esc(Array.isArray(key) ? key[0] : nutrientTable[key][0])} gram"> g</label>`).join("")}
+    ${plan.profile.items.map(([key], i) => `<label class="gramRow"><span>${esc(displayCase(Array.isArray(key) ? key[0] : nutrientTable[key][0]))}</span>
+      <input type="number" step="any" min="0" required aria-label="${esc(displayCase(Array.isArray(key) ? key[0] : nutrientTable[key][0]))} gram"> g</label>`).join("")}
     <button type="button" class="plain" id="resetWeights">Gramları sıfırla</button>
   </details>` : ""}`;
 }
@@ -207,7 +207,7 @@ function bindPortions(recipe, plan) {
       (_, amount, unit) => scaledQuantity(amount, unit, ratio),
     );
     if (lastCount !== plan.count) directions.forEach((line, i) => {
-      const step = adjustText(recipe.steps[i]);
+      const step = displayCase(adjustText(recipe.steps[i]));
       if (line.textContent !== step) line.textContent = step;
     });
     const details = $("exactMeasures");
@@ -215,12 +215,12 @@ function bindPortions(recipe, plan) {
     list.replaceChildren();
     function exact(name, amount) {
       const item = document.createElement("li");
-      item.textContent = name + " · " + amount;
+      item.textContent = displayCase(name) + " · " + displayMeasure(amount);
       list.append(item);
       return "Diğer ölçülere bak";
     }
     recipe.ing.forEach(([name, quantity, unit], i) => {
-      if (lastCount !== plan.count && /\d|yarım/i.test(name)) labels[i].previousElementSibling.textContent = adjustText(name);
+      if (lastCount !== plan.count && /\d|yarım/i.test(name)) labels[i].previousElementSibling.textContent = displayCase(adjustText(name));
       const map = plan.profile?.ingredientIndexes;
       const index = map ? map[i] : i;
       const weightLabel = j => {
@@ -232,10 +232,11 @@ function bindPortions(recipe, plan) {
       const custom = !group && items[index] && (!quantity || plan.grams.has(index));
       const amount = group ? index.map(j => {
         const ingredient = nutrientTable[items[j][0]][0];
-        return ingredient + " " + (weightLabel(j) ?? exact(ingredient, portionFormat.format(items[j][1]) + " g"));
+        return displayCase(ingredient) + " " + (weightLabel(j) ?? exact(ingredient, portionFormat.format(items[j][1]) + " g"));
       }).join(" · ") : custom ? weightLabel(index) : scaledQuantity(quantity, unit, ratio, name, items[index]?.[0]);
-      labels[i].textContent = amount ?? exact(name, custom
-        ? portionFormat.format(items[index][1]) + " g" : scaledQuantity(quantity, unit, ratio));
+      labels[i].textContent = amount == null
+        ? exact(name, custom ? portionFormat.format(items[index][1]) + " g" : scaledQuantity(quantity, unit, ratio))
+        : group ? displayCase(amount) : displayMeasure(amount);
     });
     details.hidden = !list.childElementCount;
     lastCount = plan.count;
@@ -288,7 +289,7 @@ function ingredientList(recipe, plan) {
     <div class="prepHint"><small class="muted">Hazırladığın malzemeleri işaretle.</small>
       <button type="button" class="plain" id="resetPrep">Sıfırla</button></div>
     <div class="prepItems">${recipe.ing.map(([name]) =>
-      `<label><input type="checkbox"><span>${esc(name)}</span>
+      `<label><input type="checkbox"><span>${esc(displayCase(name))}</span>
       <strong></strong></label>`).join("")}</div>
     </section>`;
 }

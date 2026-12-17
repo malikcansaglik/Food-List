@@ -348,6 +348,26 @@ if (process.argv.includes("--ui")) {
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).first().click();
     assert.deepEqual(await page.evaluate(() => [
+      displayCase("ton balığı (süzülmüş ve ufalanmış)"), displayCase("iç malzeme"),
+      displayCase("ızgara"), displayCase("2 yumurta"), displayCase("USDA"),
+      displayMeasure("yarım SU BARDAĞI"), displayMeasure("2 Yemek Kaşığı"),
+      displayMeasure("çeyrek adet"), displayMeasure("üçte bir su bardağı"),
+    ]), ["Ton balığı (süzülmüş ve ufalanmış)", "İç malzeme", "Izgara", "2 yumurta", "USDA",
+      "Yarım su bardağı", "2 yemek kaşığı", "Çeyrek adet", "Üçte bir su bardağı"]);
+    await page.evaluate(() => {
+      const recipe = { id: -99, title: "ızgara balık", cat: "balık", fav: false, ing: [["ton balığı (süzülmüş ve ufalanmış)", "yarım", "su bardağı"]], steps: ["malzemeleri karıştır."], photo: "", authorSlug: "test", serv: "1" };
+      recipeIndex.set(recipe.id, recipe);
+      show(recipe.id);
+    });
+    assert.equal(await page.innerText("dialog h2"), "Izgara balık");
+    assert.equal(await page.innerText(".prepItems span"), "Ton balığı (süzülmüş ve ufalanmış)");
+    assert.equal(await page.innerText(".prepItems strong"), "Yarım su bardağı");
+    assert.equal(await page.innerText(".directions li"), "Malzemeleri karıştır.");
+    await click("Porsiyonu artır");
+    assert.equal(await page.innerText(".prepItems strong"), "1 su bardağı");
+    await click("Kapat");
+    await page.evaluate(() => recipeIndex.delete(-99));
+    assert.deepEqual(await page.evaluate(() => [
       recipeSteps("1. Suyu ekle 2. Karıştır 3. Pişir"),
       ingredientLine("200g un"), ingredientLine("1 paket vanilin"),
       scaledQuantity("2 adet", "", 0.5), scaledQuantity("1", "yemek kaşığı", 1/3),
