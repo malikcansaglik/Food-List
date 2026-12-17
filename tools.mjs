@@ -28,10 +28,23 @@ function build(ui = false) {
 }
 const ci = process.env.GITHUB_ACTIONS === "true";
 const repository = "malikcansaglik/Food-List";
+// Synchronous Wrangler and backup jobs can outlive idle HTTP connections.
+async function fetchCheck(url, options) {
+  const headers = { ...options.headers, Connection: "close" };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(url, { ...options, headers, signal: AbortSignal.timeout(30000) });
+    } catch (error) {
+      if (attempt >= 3 || !["UND_ERR_SOCKET", "ECONNRESET"].includes(error.cause?.code))
+        throw error;
+      console.warn("Bağlantı kesildi. Okuma kontrolü tekrarlanıyor.", new URL(url).hostname);
+    }
+  }
+}
+
 async function githubGet(path) {
-  const response = await fetch("https://api.github.com/repos/" + repository + path, {
+  const response = await fetchCheck("https://api.github.com/repos/" + repository + path, {
     headers: { Authorization: "Bearer " + process.env.GITHUB_TOKEN, Accept: "application/vnd.github+json" },
-    signal: AbortSignal.timeout(30000),
   });
   if (!response.ok) throw Error("GitHub kontrolü başarısız: " + response.status);
   return response.json();
@@ -56,10 +69,9 @@ async function checkTests(sha) {
   console.log("Main ve testler doğrulandı:", sha);
 }
 async function checkWorker(databaseId) {
-  const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + accountId +
+  const response = await fetchCheck("https://api.cloudflare.com/client/v4/accounts/" + accountId +
     "/workers/scripts/yemek-listem/settings", {
     headers: { Authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN },
-    signal: AbortSignal.timeout(30000),
   });
   if (!response.ok) throw Error("Mevcut Worker doğrulanamadı: " + response.status);
   const { success, result } = await response.json();
@@ -79,8 +91,8 @@ function d1Snapshot() {
 }
 async function checkLiveFiles() {
   for (const file of ["app.js", "style.css", "nutrition.js", "recipe-tools.js", "recipe-editor.js", "food.js", "account.js", "index.html"]) {
-    const response = await fetch("https://yemek-listem.malikcan-saglik.workers.dev/" + (file === "index.html" ? "" : file), {
-      cache: "no-store", signal: AbortSignal.timeout(30000),
+    const response = await fetchCheck("https://yemek-listem.malikcan-saglik.workers.dev/" + (file === "index.html" ? "" : file), {
+      cache: "no-store",
     });
     if (!response.ok || await response.text() !== readFileSync(file, "utf8"))
       throw Error("Canlı dosya eşleşmiyor: " + file);
