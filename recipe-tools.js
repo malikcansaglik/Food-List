@@ -82,89 +82,6 @@ function portionItems(plan) {
     [key, (plan.grams.get(i) ?? grams / plan.base) * plan.count]);
 }
 
-// Display estimates only. Keep nutrition and saved weights in grams.
-const kitchenWeights = {
-  1: {piece: 100}, 5062: {piece: 200}, 1009: {slice: 25},
-  11352: {piece: 150}, 174354: {piece: 35}, 1033: {spoon: 5},
-  171796: {cup: 200}, 168927: {cup: 100}, 12155: {piece: 5},
-};
-const kitchenAliases = new Map(Object.entries({
-  yufka: 1, tavuk: 5062, "tavuk gogsu": 5062, misir: 11172,
-  "kirmizi biber": 11821, salca: 11546, "kuzu bobregi": 174354,
-  kiyma: 171796, makarna: 168927, cheddar: 1009,
-}));
-
-function kitchenNumber(n) {
-  const whole = Math.floor(n);
-  const part = n - whole;
-  if (part < 0.001 && whole) return String(whole);
-  if (part > 0.999) return String(whole + 1);
-  const words = new Map([[1/6,"altıda bir"], [0.25,"çeyrek"], [1/3,"üçte bir"],
-    [0.5,"yarım"], [2/3,"üçte iki"], [0.75,"dörtte üç"]]);
-  for (const [fraction, word] of words) {
-    if (Math.abs(part - fraction) < 0.001)
-      return whole ? (fraction === 0.5 ? whole + " buçuk" : whole + " tam " + word) : word;
-  }
-  return n > 0 && n < 0.005 ? "0,01’den az" : portionFormat.format(n);
-}
-
-function kitchenRange(amounts, label) {
-  let values = amounts;
-  if (amounts.length === 2 && amounts[0] >= 1 && /^(adet|tane)$/.test(foodKey(label)))
-    values = [Math.floor(amounts[0]), Math.ceil(amounts[1])];
-  const numbers = [...new Set(values.map(kitchenNumber))];
-  const joiner = values[1] - values[0] <= 1 ? " veya " : " ila ";
-  return [numbers.join(joiner), label].filter(Boolean).join(" ");
-}
-
-function kitchenWeight(name, amounts, key) {
-  const ingredient = foodKey(name).replace(/\s*\(.*$/, "");
-  const id = kitchenAliases.get(ingredient) ?? foodsByName.get(ingredient) ?? key;
-  const weights = kitchenWeights[id] ?? foodWeights[id] ?? {};
-  const largest = Math.max(...amounts);
-  if (!largest) return "0";
-  const spoon = weights.spoon || weights.cup / 16 || weights.tsp * 3;
-  const piece = weights.clove || weights.piece || weights.slice;
-  let size = piece;
-  let label = weights.clove ? "diş" : weights.piece ? "adet" : "dilim";
-  if (!piece || (largest < piece / 5 && spoon)) {
-    if (largest >= spoon * 6 && weights.cup) {
-      size = weights.cup * 200 / 240;
-      label = "su bardağı";
-    } else if (largest < spoon * 0.7) {
-      size = weights.tsp || spoon / 3;
-      label = "çay kaşığı";
-    } else {
-      size = spoon;
-      label = "yemek kaşığı";
-    }
-  }
-  if (!size) return null;
-  const values = amounts.map(g => {
-    const n = g / size;
-    if (n < 0.125) return n;
-    const subdivisions = n >= 1.75 ? 2 : n < 0.2 ? 6 : 4;
-    return Math.round(n * subdivisions) / subdivisions;
-  });
-  return kitchenRange(values, label);
-}
-
-function scaledQuantity(quantity, unit, ratio, name, key) {
-  if (!quantity) return unit;
-  const fractions = {"¼":"1/4", "½":"1/2", "¾":"3/4", "⅓":"1/3", "⅔":"2/3"};
-  const input = quantity.replace(/^≈\s*/, "").replace(/[¼½¾⅓⅔]/g, part => " " + fractions[part]).trim();
-  const [value, measure] = splitMeasure(input, unit);
-  const amounts = value.split(/\s*(?:–|-| ila )\s*/).map(part => parseAmount(part) * ratio);
-  if (!amounts.every(Number.isFinite))
-    return [quantity, unit, ratio === 1 ? "" : "(orijinal)"].filter(Boolean).join(" ");
-  const normalized = foodKey(measure);
-  if (name && /^(g|gr\.?|gram|kg|kilogram)$/.test(normalized))
-    return kitchenWeight(name, amounts.map(n => normalized.startsWith("k") ? n * 1000 : n), key);
-  if (normalized === "yemek kasigi" && amounts.every(n => n < 1 && Number.isInteger(n * 3)))
-    return kitchenRange(amounts.map(n => n * 3), "çay kaşığı");
-  return kitchenRange(amounts, measure);
-}
-
 function portionPanel(plan) {
   return `<div class="portionPicker">
     <strong>Kaç kişilik?</strong>
@@ -225,16 +142,17 @@ function bindPortions(recipe, plan) {
       const item = index == null ? null : items[index];
       const custom = item && (grouped || !quantity || plan.grams.has(index));
       let amount = custom ? kitchenWeight(name, [item[1]], item[0]) : scaledQuantity(quantity, unit, ratio, name, item?.[0]);
-      if (custom && amount == null && grouped) amount = portionFormat.format(item[1]) + " g";
-      if (amount == null) amount = exact(name, custom
+      if (amount == null || isMassMeasure(amount)) amount = exact(name, custom
         ? portionFormat.format(item[1]) + " g" : scaledQuantity(quantity, unit, ratio));
       if (shared) {
         const common = shared.quantity || shared.unit ? scaledQuantity(shared.quantity, shared.unit, ratio) : "";
         const aggregate = shared.index == null ? null : items[shared.index];
         const combined = common || (aggregate ? portionFormat.format(aggregate[1]) + " g" : "");
         if (combined) {
-          if (amount) exact("Ortak ölçü: " + shared.name, combined);
-          else amount = "Ortak ölçü: " + combined;
+          if (amount || isMassMeasure(combined)) {
+            const fallback = exact("Ortak ölçü: " + shared.name, combined);
+            if (!amount) amount = fallback;
+          } else amount = "Ortak ölçü: " + combined;
         }
       }
       labels[i].textContent = displayMeasure(amount || (grouped ? "Miktar belirtilmemiş" : ""));

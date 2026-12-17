@@ -71,9 +71,6 @@ function nutrition(id, plan) {
 const energyFormat = new Intl.NumberFormat("tr-TR", {
   maximumFractionDigits: 1,
 });
-const portionFormat = new Intl.NumberFormat("tr-TR", {
-  maximumFractionDigits: 2,
-});
 const totalFormat = new Intl.NumberFormat("tr-TR", {
   maximumFractionDigits: 0,
 });

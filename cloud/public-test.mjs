@@ -230,6 +230,13 @@ queries.length = 0;
   const html = await (await worker.fetch(new Request(origin + "/tarif/" + split.id), env)).text();
   assert.ok(html.includes("<li>Tuz</li>") && html.includes("<li>Karabiber</li>"));
   await send({a:"delete",id:split.id});
+  const sample = {...data, ing:[["Lahana, havuç","40","g"],["Mantar","50","g"]]};
+  const {recipe: grouped} = await (await send({a:"save",data:sample})).json();
+  const publicHtml = await (await worker.fetch(new Request(origin + "/tarif/" + grouped.id),env)).text();
+  assert.ok(publicHtml.includes("<li>Lahana · Diğer ölçülere bak</li>"));
+  assert.ok(publicHtml.includes("<li>Mantar · 3 adet</li>"));
+  assert.ok(publicHtml.includes("<li>Ortak ölçü: Lahana, havuç · 40 g</li>"));
+  await send({a:"delete",id:grouped.id});
 }
 // Exercise the Worker transport without sending recipes or credentials externally.
 const realFetch = globalThis.fetch;
@@ -391,11 +398,16 @@ if (process.argv.includes("--ui")) {
       [["lahana, havuç","1","su bardağı"]], [["yumurta","1",""],["tuz","",""]]]);
     assert.deepEqual(await page.locator(".prepItems span").allTextContents(), ["Lahana","Havuç","Mantar","Taze soğan beyazı"]);
     assert.equal(await page.locator(".prepItems input").count(), 4);
-    assert.equal(await page.locator(".prepItems strong").last().textContent(), "Miktar belirtilmemiş");
+    assert.deepEqual(await page.locator(".prepItems strong").allTextContents(),
+      ["Diğer ölçülere bak", "Dörtte üç adet", "3 adet", "Miktar belirtilmemiş"]);
+    assert.equal(await page.locator("#exactMeasures").isVisible(), true);
+    assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), ["Lahana · 40 g"]);
     await page.locator(".prepItems input").first().check();
     assert.equal(await page.innerText("#prepCount"), "1 / 4 hazır");
     await click("Porsiyonu artır");
     assert.equal(await page.locator(".prepItems input:checked").count(), 1);
+    assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), ["Lahana · 80 g"]);
+    assert.equal(await page.locator(".prepItems strong").first().textContent(), "Diğer ölçülere bak");
     await click("Kapat");
     await page.evaluate(() => {recipeIndex.delete(-98); localStorage.removeItem("prep:" + viewer.id + ":-98");});
     assert.deepEqual(await page.evaluate(() => [
