@@ -1,4 +1,0 @@
-INSERT INTO authors(id,name,name_key,slug) VALUES(1,'Önizleme Deneme','önizleme deneme','onizleme-deneme');
-INSERT INTO kitchen(data,author_id) VALUES
-('{"title":"Örnek Sebzeli Ramen","author":"Önizleme Deneme","cat":"Ramen","serv":"1","photo":"","ing":[["Tavuk","120","g"],["Zencefil, sarımsak, taze soğan","",""],["Noodle","75","g"],["Lahana, havuç, mantar, taze soğan beyazı","",""],["Soya sosu, tereyağı, susam, şeker","",""]],"steps":["Sebzeleri ayrı ayrı hazırla.","Tavuğu pişir ve noodle ile karıştır.","Sosu ekle ve servis et."],"source":{"id":2704483403,"rows":[0,1,2,3,4]}}',1),
-('{"title":"Örnek Omlet","author":"Önizleme Deneme","cat":"Kahvaltı","serv":"1","photo":"","ing":[["yumurta","2","adet"],["zeytinyağı","yarım","yemek kaşığı"],["tuz, karabiber","",""]],"steps":["Yumurtaları kırıp karıştırın.","Yağı tavaya ekleyin ve yumurtaları pişirin."]}',1);

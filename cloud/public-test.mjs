@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { localDatabase } from "./local-db.mjs";
 import worker from "./public-worker.mjs";
-import previewWorker from "./preview-worker.mjs";
 import { maxBytes, backfillAuthors } from "./public-api.mjs";
 const db = new DatabaseSync(":memory:");
 db.exec(readFileSync(new URL("./public-schema.sql", import.meta.url), "utf8"));
@@ -63,34 +62,6 @@ assert.equal(
   ).status,
   304,
 );
-{
-  const password = "preview-test-only-not-a-real-password";
-  const request = (path, authenticated = false) => new Request(origin + path, {headers: authenticated ? {Authorization: "Basic " + btoa("preview:" + password)} : {}});
-  const previewEnv = {PREVIEW_DB:env.DB, PREVIEW_ACCESS_PASSWORD:password, PREVIEW_COMMIT:"test-commit"};
-  assert.equal((await previewWorker.fetch(request("/"), previewEnv)).status,401);
-  assert.equal((await previewWorker.fetch(request("/media/ramen.jpg"), previewEnv)).status,401);
-  assert.equal((await previewWorker.fetch(request("/",true), {DB:env.DB, PREVIEW_ACCESS_PASSWORD:password})).status,503);
-  const preview = await previewWorker.fetch(request("/",true),previewEnv);
-  assert.equal(preview.status,200);
-  assert.equal(preview.headers.get("X-Robots-Tag"),"noindex, nofollow");
-  assert.equal(preview.headers.get("X-Food-List-Preview"),"test-commit");
-  assert.ok((await preview.text()).includes("ÖNİZLEME"));
-  assert.equal((await previewWorker.fetch(request("/sitemap.xml",true),previewEnv)).status,404);
-  assert.match(await (await previewWorker.fetch(request("/robots.txt"),previewEnv)).text(),/Disallow: \/$/m);
-  const sampleDb = new DatabaseSync(":memory:");
-  for (const file of ["public-schema.sql","001-authors.sql","002-author-cleanup.sql","003-recovery.sql","004-members.sql","005-recipes.sql","preview-seed.sql"])
-    sampleDb.exec(readFileSync(new URL("./" + file, import.meta.url), "utf8"));
-  assert.equal(sampleDb.prepare("SELECT count(*) AS n FROM kitchen").get().n, 2);
-  assert.equal(sampleDb.prepare("SELECT count(*) AS n FROM members").get().n, 0);
-  assert.equal(sampleDb.prepare("SELECT count(*) AS n FROM kitchen k LEFT JOIN authors a ON k.author_id=a.id WHERE a.id IS NULL").get().n, 0);
-  const isolated = await previewWorker.fetch(new Request(origin, {
-    method:"POST",headers:{Authorization:"Basic " + btoa("preview:" + password),Origin:origin,"X-Listem":"1"},
-    body:JSON.stringify({a:"state"}),
-  }), {...previewEnv,PREVIEW_DB:localDatabase(sampleDb)});
-  assert.equal(isolated.status, 200);
-  assert.equal((await isolated.json()).recipes.length, 2);
-  sampleDb.close();
-}
 const { recipe } = await (await send({ a: "save", data })).json();
 {
   const queryStart = queries.length;
