@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { localDatabase } from "./local-db.mjs";
 import worker from "./public-worker.mjs";
+import previewWorker from "./preview-worker.mjs";
 import { maxBytes, backfillAuthors } from "./public-api.mjs";
 const db = new DatabaseSync(":memory:");
 db.exec(readFileSync(new URL("./public-schema.sql", import.meta.url), "utf8"));
@@ -62,6 +63,21 @@ assert.equal(
   ).status,
   304,
 );
+{
+  const password = "preview-test-only-not-a-real-password";
+  const request = (path, authenticated = false) => new Request(origin + path, {headers: authenticated ? {Authorization: "Basic " + btoa("preview:" + password)} : {}});
+  const previewEnv = {PREVIEW_DB:env.DB, PREVIEW_ACCESS_PASSWORD:password, PREVIEW_COMMIT:"test-commit"};
+  assert.equal((await previewWorker.fetch(request("/"), previewEnv)).status,401);
+  assert.equal((await previewWorker.fetch(request("/media/ramen.jpg"), previewEnv)).status,401);
+  assert.equal((await previewWorker.fetch(request("/",true), {DB:env.DB, PREVIEW_ACCESS_PASSWORD:password})).status,503);
+  const preview = await previewWorker.fetch(request("/",true),previewEnv);
+  assert.equal(preview.status,200);
+  assert.equal(preview.headers.get("X-Robots-Tag"),"noindex, nofollow");
+  assert.equal(preview.headers.get("X-Food-List-Preview"),"test-commit");
+  assert.ok((await preview.text()).includes("ÖNİZLEME"));
+  assert.equal((await previewWorker.fetch(request("/sitemap.xml",true),previewEnv)).status,404);
+  assert.match(await (await previewWorker.fetch(request("/robots.txt"),previewEnv)).text(),/Disallow: \/$/m);
+}
 const { recipe } = await (await send({ a: "save", data })).json();
 {
   const queryStart = queries.length;

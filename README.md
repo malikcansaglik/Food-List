@@ -17,6 +17,12 @@ Codex Cloud veya VS Code zorunlu değildir. Geliştirme kuralları ve beceriler 
 
 İsteğe bağlı yerel önizleme için Node.js 24 ile `npm ci` ve `npm run dev` çalıştır; http://127.0.0.1:4388 adresini aç. `npm test` komutu API ve D1 testlerini çalıştırır.
 
+## Tarayıcıda önizleme
+
+[Food List preview](https://github.com/malikcansaglik/Food-List/actions/workflows/preview.yml) başarılı main testlerinden sonra ayrı Worker ve D1'i günceller. İlk kullanımda GitHub Settings → Secrets and variables → Actions → New repository secret ile `PREVIEW_ACCESS_PASSWORD` adında rastgele, en az 32 karakterli (ASCII) bir parola tanımla. Ardından preview akışında **Run workflow** ile main'i başlat.
+
+Akış PREVIEW PASS sonucunu verdiğinde https://yemek-listem-preview.malikcan-saglik.workers.dev/ adresini `preview` kullanıcı adı ve bu parola ile aç. Önizlemede yalnızca örnek tarifler ve deneme hesapları bulunur. Tarifleri düzenlemek için ayrı bir deneme hesabı aç; tüm örnek tarifleri düzenleme yetkisi istersen ilk yönetici kaydını `/#admin-kurulum` adresinden aynı önizleme parolasıyla oluştur. Canlı hesabının parolasını kullanma. Gerçek Gemini çağrıları önizlemede kapalıdır. Önizleme değişiklikleri canlı siteye taşınmaz.
+
 ## Veriler
 
 - Canlı tarifler, üyeler, favoriler ve kişisel ayarlar Cloudflare D1'de kalır.
