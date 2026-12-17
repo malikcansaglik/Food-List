@@ -18,16 +18,14 @@ async function request(path, options = {}) {
 }
 
 const workflow = "/workflows/backup.yml";
-const list = () => request(workflow + "/runs?branch=main&event=workflow_dispatch&per_page=5");
-const previous = (await list()).workflow_runs[0]?.id ?? 0;
 const dispatch = await request(workflow + "/dispatches", {
-  method: "POST", body: JSON.stringify({ ref: "main" }),
+  method: "POST", body: JSON.stringify({ ref: "main", return_run_details: true }),
 });
-let id = dispatch?.workflow_run_id;
+const id = dispatch?.workflow_run_id;
+if (!Number.isSafeInteger(id) || id <= 0)
+  throw Error("GitHub yedek çalıştırma kimliğini döndürmedi. Yayın durdu.");
 for (let i = 0; i < 100; i++) {
   await wait(10000);
-  if (!id) id = (await list()).workflow_runs.find(run => run.id > previous)?.id;
-  if (!id) continue;
   const run = await request("/runs/" + id);
   if (run.status !== "completed") continue;
   const { artifacts } = await request("/runs/" + id + "/artifacts");

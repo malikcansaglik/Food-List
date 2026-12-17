@@ -211,6 +211,12 @@ queries.length = 0;
   const compact = (await (await send({a:"state",light:true,compact:true})).json()).recipes[0];
   assert.equal(compact.stepCount,1);
   assert.equal(compact.steps,undefined);
+  const full = await (await send({a:"state", light:true})).json();
+  assert.deepEqual(full.recipes[0].steps, steps);
+  const withPhoto = await (await send({a:"state", compact:true})).json();
+  assert.equal(withPhoto.recipes[0].stepCount, 1);
+  assert.equal(withPhoto.recipes[0].steps, undefined);
+  assert.equal(withPhoto.recipes[0].photo, recipe.photo);
   const details = {a:"steps",id:recipe.id,revision:recipe.revision};
   assert.deepEqual((await (await send(details)).json()).steps,steps);
   assert.equal((await send({...details,revision:99})).status,409);
@@ -353,7 +359,9 @@ if (process.argv.includes("--ui")) {
     await click("Listeye ekle");
     assert.deepEqual(await page.evaluate(() => rows()),
       [["zeytinyağı", "1,5", "yemek kaşığı"], ["sarımsak", "2", "diş"]]);
-    await page.locator("#items button").last().click();
+    await page.getByRole("button", { name: "Malzemeyi kaldır" }).last().click();
+    assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem(draftKey(0, viewer.id))).ing),
+      [["zeytinyağı", "1,5", "yemek kaşığı"]]);
     await page.fill(".item input:nth-child(2)", "");
     await page.fill(".item input:nth-child(3)", "");
     await fill("steps", "Hazırla");

@@ -156,20 +156,23 @@ function recipeFromRow(row) {
 }
 
 async function listRecipes(db, user, light = false, compact = false) {
-  const fields = light ? `json_remove(k.data, '$.photo') AS data, length(json_extract(k.data, '$.photo')) AS hasPhoto` : "k.data";
+  const data = light ? "json_remove(k.data, '$.photo')" : "k.data";
+  const photo = light ? ", length(json_extract(k.data, '$.photo')) AS hasPhoto" : "";
+  // Keep long instructions inside D1 until the detail view requests them.
+  const fields = compact
+    ? `CASE WHEN (SELECT sum(length(value)) FROM json_each(k.data, '$.steps')) > 1024
+         THEN json_remove(k.data, '$.steps'${light ? ", '$.photo'" : ""})
+         ELSE ${data} END AS data, json_array_length(k.data, '$.steps') AS stepCount`
+    : `${data} AS data`;
   const { results } = await db
-    .prepare(`SELECT k.id, ${fields}, k.revision, CASE WHEN ? THEN k.fav ELSE EXISTS(SELECT 1 FROM stars WHERE member_id=? AND recipe_id=k.id) END AS fav, a.name, a.slug, a.member_id
+    .prepare(`SELECT k.id, ${fields}${photo}, k.revision, CASE WHEN ? THEN k.fav ELSE EXISTS(SELECT 1 FROM stars WHERE member_id=? AND recipe_id=k.id) END AS fav, a.name, a.slug, a.member_id
       FROM kitchen k JOIN authors a ON a.id = k.author_id ORDER BY k.id DESC`)
     .bind(user?.admin ?? 0, user?.id ?? null).all();
   const recipes = results.map(row => {
     const recipe = recipeFromRow(row);
     recipe.canEdit = Boolean(user && (user.admin || row.member_id === user.id));
     if (light) recipe.photo = row.hasPhoto ? `/photo/${row.id}/${row.revision}` : "";
-    // Small recipes stay immediately available without an extra network round trip.
-    if (compact && recipe.steps.reduce((n, step) => n + step.length, 0) > 1024) {
-      recipe.stepCount = recipe.steps.length;
-      delete recipe.steps;
-    }
+    if (compact && !recipe.steps) recipe.stepCount = row.stepCount;
     return recipe;
   });
   return json({ recipes, user });

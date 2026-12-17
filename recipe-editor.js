@@ -1,7 +1,7 @@
 let photo = "";
 
 function row([n = "", q = "", u = ""] = []) {
-  return `<div class="item"><input type="text" aria-label="Malzeme" placeholder="Malzeme" value="${esc(n)}" required><input type="text" aria-label="Miktar" placeholder="Miktar" value="${esc(q)}"><input type="text" aria-label="Birim" placeholder="Birim" value="${esc(u)}"><div>${btn("×", "this.closest('.item').remove()", "plain")}</div></div>`;
+  return `<div class="item"><input type="text" aria-label="Malzeme" placeholder="Malzeme" value="${esc(n)}" required><input type="text" aria-label="Miktar" placeholder="Miktar" value="${esc(q)}"><input type="text" aria-label="Birim" placeholder="Birim" value="${esc(u)}"><div><button type="button" class="plain removeIngredient" aria-label="Malzemeyi kaldır" onclick="this.closest('.item').remove()">×</button></div></div>`;
 }
 const rows = () =>
   [...document.querySelectorAll("#items .item")].map((el) =>
@@ -180,7 +180,7 @@ function attachDraft(editor, id, revision) {
     timer = setTimeout(remember, 350);
   });
   editor.addEventListener("click", event => {
-    if (event.target.closest("#items button, #bulkAdd, #addRow")) remember();
+    if (event.target.closest(".removeIngredient, #bulkAdd, #addRow")) remember();
   });
   editor.flushDraft = () => { clearTimeout(timer); remember(); };
 }
