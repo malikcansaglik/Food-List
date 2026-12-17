@@ -677,13 +677,29 @@ function kitchenNumber(n) {
   return n > 0 && n < 0.005 ? "0,01’den az" : portionFormat.format(n);
 }
 
-function kitchenRange(amounts, label) {
+// Use familiar household fractions; retain precise amounts separately.
+function kitchenRange(amounts, label, precise = false) {
+  const household = /^(?:adet|tane|dis|dilim|paket|kutu|demet|tutam|kase|bardak|kasik|su bardagi|cay bardagi|yemek kasigi|tatli kasigi|cay kasigi|)$/u.test(foodKey(label));
   let values = amounts;
-  if (amounts.length === 2 && amounts[0] >= 1 && /^(adet|tane)$/.test(foodKey(label)))
+  let approximate = false;
+  if (!precise && amounts.length === 2 && amounts[0] >= 1 && /^(adet|tane)$/.test(foodKey(label)))
     values = [Math.floor(amounts[0]), Math.ceil(amounts[1])];
-  const numbers = [...new Set(values.map(kitchenNumber))];
+  if (!precise && household) {
+    values = values.map(n => {
+      if (!Number.isFinite(n) || n < 0) return NaN;
+      const whole = Math.floor(n);
+      const candidates = [0,1/6,1/4,1/3,1/2,2/3,3/4,1].map(part => whole + part).filter(v => v > 0 || n === 0);
+      const nearest = candidates.reduce((a,b) => Math.abs(b-n) < Math.abs(a-n) ? b : a);
+      const delta = Math.abs(nearest - n);
+      if (delta > Math.max(0.001, n * 0.15)) return NaN;
+      if (delta > 0.001) approximate = true;
+      return nearest;
+    });
+    if (!values.every(Number.isFinite)) return null;
+  }
+  const numbers = [...new Set(values.map(precise ? n => new Intl.NumberFormat("tr-TR", {maximumFractionDigits: 8}).format(n) : kitchenNumber))];
   const joiner = values[1] - values[0] <= 1 ? " veya " : " ila ";
-  return [numbers.join(joiner), label].filter(Boolean).join(" ");
+  return [approximate ? "yaklaşık" : "", numbers.join(joiner), label].filter(Boolean).join(" ");
 }
 
 function kitchenWeight(name, amounts, key) {
@@ -713,12 +729,12 @@ function kitchenWeight(name, amounts, key) {
     const n = g / size;
     if (n < 0.125) return n;
     const subdivisions = n >= 1.75 ? 2 : n < 0.2 ? 6 : 4;
-    return Math.round(n * subdivisions) / subdivisions;
+    return Math.round(n * subdivisions) / subdivisions || n;
   });
   return kitchenRange(values, label);
 }
 
-function scaledQuantity(quantity, unit, ratio, name, key) {
+function scaledQuantity(quantity, unit, ratio, name, key, precise = false) {
   if (!quantity) return unit;
   const fractions = {"¼":"1/4", "½":"1/2", "¾":"3/4", "⅓":"1/3", "⅔":"2/3"};
   const input = quantity.replace(/^≈\s*/, "").replace(/[¼½¾⅓⅔]/g, part => " " + fractions[part]).trim();
@@ -727,10 +743,23 @@ function scaledQuantity(quantity, unit, ratio, name, key) {
   if (!amounts.every(Number.isFinite))
     return [quantity, unit, ratio === 1 ? "" : "(orijinal)"].filter(Boolean).join(" ");
   const normalized = foodKey(measure);
+  if (precise) return kitchenRange(amounts, measure, true);
   if (name && /^(g|gr\.?|gram|kg|kilogram)$/.test(normalized))
     return kitchenWeight(name, amounts.map(n => normalized.startsWith("k") ? n * 1000 : n), key);
-  if (normalized === "yemek kasigi" && amounts.every(n => n < 1 && Number.isInteger(n * 3)))
-    return kitchenRange(amounts.map(n => n * 3), "çay kaşığı");
+  // Only convert a spoon when its type is explicitly known.
+  const spoonFactors = {"yemek kasigi":3, "tatli kasigi":2};
+  if (spoonFactors[normalized] && amounts.every(n => n > 0 && n < 1)) {
+    const smaller = amounts.map(n => n * spoonFactors[normalized]);
+    const rounded = smaller.map(Math.round);
+    if (rounded.every((n,i) => n > 0 && Math.abs(n-smaller[i]) <= smaller[i]*0.15))
+      return (rounded.some((n,i) => Math.abs(n-smaller[i]) > 0.001) ? "yaklaşık " : "") + kitchenRange(rounded,"çay kaşığı");
+    const small = kitchenRange(smaller, "çay kaşığı");
+    if (small != null) return small;
+  }
+  if (normalized === "su bardagi" && amounts.every(n => n > 0 && n < 1/6)) {
+    const small = kitchenRange(amounts.map(n => n * 200 / 15), "yemek kaşığı");
+    if (small != null) return small;
+  }
   return kitchenRange(amounts, measure);
 }
 

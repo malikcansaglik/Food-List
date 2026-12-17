@@ -49,10 +49,12 @@ async function publicRoute(path, db) {
     if (amount == null || isMassMeasure(amount)) amount = exact(name, custom ? portionFormat.format(item[1]) + " g" : [quantity, unit].filter(Boolean).join(" "));
     if (shared) {
       const aggregate = shared.index == null ? null : profile.items[shared.index];
-      const combined = [shared.quantity, shared.unit].filter(Boolean).join(" ") || (aggregate ? portionFormat.format(aggregate[1]) + " g" : "");
+      const common = scaledQuantity(shared.quantity, shared.unit, 1);
+      const raw = [shared.quantity, shared.unit].filter(Boolean).join(" ");
+      const combined = common || raw || (aggregate ? portionFormat.format(aggregate[1]) + " g" : "");
       if (combined) {
-        if (amount || isMassMeasure(combined)) {
-          const fallback = exact("Ortak ölçü: " + shared.name, combined);
+        if (amount || !common || isMassMeasure(combined)) {
+          const fallback = exact("Ortak ölçü: " + shared.name, raw || combined);
           if (!amount) amount = fallback;
         } else amount = "Ortak ölçü: " + combined;
       }

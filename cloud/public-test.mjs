@@ -230,11 +230,12 @@ queries.length = 0;
   const html = await (await worker.fetch(new Request(origin + "/tarif/" + split.id), env)).text();
   assert.ok(html.includes("<li>Tuz</li>") && html.includes("<li>Karabiber</li>"));
   await send({a:"delete",id:split.id});
-  const sample = {...data, ing:[["Lahana, havuç","40","g"],["Mantar","50","g"]]};
+  const sample = {...data, ing:[["Lahana, havuç","40","g"],["Mantar","50","g"],["Un","0,38","kaşık"]]};
   const {recipe: grouped} = await (await send({a:"save",data:sample})).json();
   const publicHtml = await (await worker.fetch(new Request(origin + "/tarif/" + grouped.id),env)).text();
   assert.ok(publicHtml.includes("<li>Lahana · Diğer ölçülere bak</li>"));
   assert.ok(publicHtml.includes("<li>Mantar · 3 adet</li>"));
+  assert.ok(publicHtml.includes("<li>Un · Yaklaşık üçte bir kaşık</li>"));
   assert.ok(publicHtml.includes("<li>Ortak ölçü: Lahana, havuç · 40 g</li>"));
   await send({a:"delete",id:grouped.id});
 }
@@ -430,6 +431,27 @@ if (process.argv.includes("--ui")) {
       scaledQuantity("50", "g", 1, "Yufka"),
       scaledQuantity("27,5", "g", 1, "Soğan"),
     ]), ["2 veya 3 adet", "yarım", "2 veya 3 adet", "2 yemek kaşığı", "yarım diş", "yarım adet", "çeyrek adet"]);
+    assert.deepEqual(await page.evaluate(() => [
+      scaledQuantity("0,38", "kaşık", 1, "Un"),
+      scaledQuantity("0,38", "yemek kaşığı", 1, "Un"),
+      scaledQuantity("0,03", "çay kaşığı", 1, "Tuz"),
+      scaledQuantity("0,03", "çay kaşığı", 1, undefined, undefined, true),
+      scaledQuantity("1,25", "adet", 1),
+      scaledQuantity("0,38 kaşık", "", 1, "Un"),
+      scaledQuantity("0,5", "su bardağı", 1),
+      scaledQuantity("0,38", "kaşık", 2, "Un"),
+    ]), ["yaklaşık üçte bir kaşık","yaklaşık 1 çay kaşığı",null,"0,03 çay kaşığı","1 tam çeyrek adet","yaklaşık üçte bir kaşık","yarım su bardağı","yaklaşık dörtte üç kaşık"]);
+    await page.evaluate(() => {
+      const recipe = {id:-97,title:"Ölçü denemesi",cat:"Test",fav:false,ing:[["Un","0,38","kaşık"],["Tuz","0,03","çay kaşığı"]],steps:["Karıştır."],photo:"",authorSlug:"test",serv:"1"};
+      recipeIndex.set(recipe.id,recipe);
+      show(recipe.id);
+    });
+    assert.deepEqual(await page.locator(".prepItems strong").allTextContents(), ["Yaklaşık üçte bir kaşık","Diğer ölçülere bak"]);
+    assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), ["Tuz · 0,03 çay kaşığı"]);
+    await click("Porsiyonu artır");
+    assert.equal(await page.locator(".prepItems strong").first().textContent(), "Yaklaşık dörtte üç kaşık");
+    await click("Kapat");
+    await page.evaluate(() => recipeIndex.delete(-97));
     const portions = await page.evaluate(() => {
       const sample = { serv: "2", ing: [["Yumurta", "2", "adet"]] };
       const plan = portionPlan(sample);

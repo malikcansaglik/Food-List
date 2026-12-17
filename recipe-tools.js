@@ -122,7 +122,7 @@ function bindPortions(recipe, plan) {
     const items = plan.profile ? portionItems(plan) : [];
     const adjustText = text => text.replace(
       /(?<![\d/.,–-])((?:\d+ )?\d+\/\d+|\d+(?:[.,]\d+)?|yarım) (adet|çay kaşığı|yemek kaşığı|ml)(?!\p{L})/giu,
-      (_, amount, unit) => scaledQuantity(amount, unit, ratio),
+      (match, amount, unit) => scaledQuantity(amount, unit, ratio) ?? scaledQuantity(amount, unit, ratio, undefined, undefined, true) ?? match,
     );
     if (lastCount !== plan.count) directions.forEach((line, i) => {
       const step = displayCase(adjustText(recipe.steps[i]));
@@ -143,14 +143,15 @@ function bindPortions(recipe, plan) {
       const custom = item && (grouped || !quantity || plan.grams.has(index));
       let amount = custom ? kitchenWeight(name, [item[1]], item[0]) : scaledQuantity(quantity, unit, ratio, name, item?.[0]);
       if (amount == null || isMassMeasure(amount)) amount = exact(name, custom
-        ? portionFormat.format(item[1]) + " g" : scaledQuantity(quantity, unit, ratio));
+        ? portionFormat.format(item[1]) + " g" : scaledQuantity(quantity, unit, ratio, undefined, undefined, true));
       if (shared) {
         const common = shared.quantity || shared.unit ? scaledQuantity(shared.quantity, shared.unit, ratio) : "";
+        const preciseCommon = shared.quantity || shared.unit ? scaledQuantity(shared.quantity, shared.unit, ratio, undefined, undefined, true) : "";
         const aggregate = shared.index == null ? null : items[shared.index];
-        const combined = common || (aggregate ? portionFormat.format(aggregate[1]) + " g" : "");
+        const combined = common || preciseCommon || (aggregate ? portionFormat.format(aggregate[1]) + " g" : "");
         if (combined) {
-          if (amount || isMassMeasure(combined)) {
-            const fallback = exact("Ortak ölçü: " + shared.name, combined);
+          if (amount || !common || isMassMeasure(combined)) {
+            const fallback = exact("Ortak ölçü: " + shared.name, preciseCommon || combined);
             if (!amount) amount = fallback;
           } else amount = "Ortak ölçü: " + combined;
         }
