@@ -313,6 +313,7 @@ try {
 }
 console.log("API PASS");
 if (process.argv.includes("--ui")) {
+  queries.length = 0;
   const { chromium } = createRequire(import.meta.url)("playwright");
   const browser = await chromium.launch({ channel: "chrome" });
   try {
