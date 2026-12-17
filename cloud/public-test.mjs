@@ -112,6 +112,8 @@ await backfillAuthors(migration);
 assert.deepEqual(migrationDb.prepare("SELECT id, data, fav FROM kitchen").all(), original);
 const people = migrationDb.prepare("SELECT slug FROM authors ORDER BY id").all();
 assert.equal(people.length, 3);
+const assigned = migrationDb.prepare("SELECT author_id FROM kitchen ORDER BY id").all();
+assert.deepEqual(assigned.map(row => row.author_id), [1, 1, 2, 3]);
 assert.equal(people[0].slug, "gizem-tulu");
 assert.match(people[1].slug, /^gizem-tulu-[a-f0-9]+$/);
 assert.equal(people[2].slug, "malikcan-saglik");

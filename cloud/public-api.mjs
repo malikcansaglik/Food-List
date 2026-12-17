@@ -79,9 +79,15 @@ export async function backfillAuthors(db) {
   const { results } = await db.prepare(
     "SELECT id, json_extract(data, '$.author') AS name FROM kitchen WHERE author_id IS NULL ORDER BY id"
   ).all();
+  const authorsByName = new Map();
   for (const row of results) {
     const name = text(row.name) ? row.name : "Malikcan Sağlık";
-    const author = await resolveLegacyAuthor(db, name);
+    const key = nameKey(name);
+    let author = authorsByName.get(key);
+    if (!author) {
+      author = await resolveLegacyAuthor(db, name);
+      authorsByName.set(key, author);
+    }
     await db.prepare("UPDATE kitchen SET author_id = ? WHERE id = ? AND author_id IS NULL RETURNING id")
       .bind(author.id, row.id).first();
   }

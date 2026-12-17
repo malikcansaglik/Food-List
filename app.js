@@ -524,7 +524,10 @@ function cards() {
     } else if (page === "Favoriler" && !recipe.fav) continue;
     // Keep categories visible even when a search has no matches.
     available.add(recipe.cat);
-    if (terms.length && !terms.every(term => searchable(recipe).includes(term))) continue;
+    if (terms.length) {
+      const haystack = searchable(recipe);
+      if (!terms.every(term => haystack.includes(term))) continue;
+    }
     list.push(recipe);
   }
   const cats = ["", ...available];
@@ -620,7 +623,11 @@ async function loadDirections(recipe, plan) {
     recipe.steps = steps;
     if (status.isConnected && box.open && find(recipe.id) === recipe) show(recipe.id, plan);
   } catch (error) {
-    if (status.isConnected) status.textContent = error.status === 409 ? error.message : "Hazırlanış yüklenemedi. Tekrar dene.";
+    if (!status.isConnected || !box.open) return;
+    const stale = error.status === 409;
+    modal(`<p role="status">${esc(stale ? error.message : "Hazırlanış yüklenemedi.")}</p>
+      ${stale ? btn("Listeyi yenile", "location.reload()") : btn("Tekrar dene", `show(${recipe.id})`)}
+      ${btn("Kapat", "box.close()")}`);
   }
 }
 
