@@ -3,7 +3,7 @@ name: food-list-gelistir
 description: Food List uygulamasında özellik ekleme, hata düzeltme, kod sadeleştirme ve performans iyileştirme için kullan.
 ---
 
-AGENTS.md içindeki “Bulut ve GitHub” adımlarını uygula. Geliştirme ve testleri Codex Bulut’ta yap. Tamamlanan değişikliği GitHub’a gönderip doğrula.
+AGENTS.md içindeki “GitHub ve test” adımlarını uygula. Geliştirmeyi GitHub görev dalında yap; Actions testleri başarılı olunca main dalına gönderip doğrula.
 
 - İstenen davranışı ve korunacak davranışı belirle. İlgili olaydan başlayıp yalnızca kullanılan fonksiyonları izle.
 - Mevcut yardımcıları kullan. Tekrarlanan istekleri, döngü içindeki sorguları ve gereksiz veri aktarımını kontrol et. Performans iddiasını ölçümle destekle.

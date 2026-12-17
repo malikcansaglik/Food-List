@@ -3,7 +3,7 @@ name: food-list-denetle
 description: Food List için kod incelemesi, teknik sorun taraması, yetki, işleyiş ve kullanıcı deneyimi denetiminde kullan.
 ---
 
-AGENTS.md içindeki “Bulut ve GitHub” adımlarını uygula. Salt okunur denetimde GitHub’a değişiklik gönderme. İstenen düzeltmeler için ortak akışı tamamla.
+AGENTS.md içindeki “GitHub ve test” adımlarını uygula. Salt okunur denetimde GitHub’a değişiklik gönderme. Mevcut Actions sonuçlarını incele; istenen düzeltmeler için ortak akışı tamamla.
 
 - Kapsamı kullanıcı isteğine göre belirle. Yalnızca inceleme istendiyse bulguları bildir. Düzeltme de istendiyse değişiklikleri test et.
 - İlgili akışlarda ziyaretçi, tarif sahibi, başka üye ve yönetici rollerini ayır. Arayüzle sunucu izinlerinin tutarlılığını yerel test verisiyle kontrol et.
