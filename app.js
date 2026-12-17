@@ -571,7 +571,7 @@ function card(recipe) {
     </div>
     <h3><a class="recipeLink" href="/tarif/${id}">${esc(displayCase(title))}</a></h3></div>
     ${byline(recipe)}
-    <span class="muted cardmeta">${ing.length} malzeme · ${steps?.length ?? recipe.stepCount} adım</span>
+    <span class="muted cardmeta">${ingredientDisplayRows(recipe, profileFor(recipe)).length} malzeme · ${steps?.length ?? recipe.stepCount} adım</span>
     <div class="foot row">
       ${calorieButton(recipe)}
       ${btn("Tarifi gör →", `show(${id})`)}

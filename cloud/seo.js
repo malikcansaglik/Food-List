@@ -31,7 +31,12 @@ async function publicRoute(path, db) {
   const url = siteOrigin + path;
   const title = r.title + " tarifi | Malikcan Sağlık Food List";
   const description = r.title + " için malzemeler ve adım adım yapılışı. Porsiyonu seç, ölçüleri ayarla ve tarifi hazırla.";
-  const ingredients = r.ing.map(([name, q, unit]) => displayCase([q, unit, name].filter(value => value !== null && value !== undefined && value !== "").join(" ")));
+  const profile = nutritionPlan(r);
+  const ingredients = ingredientDisplayRows(r, profile).map(({name, quantity, unit, index, grouped, shared}) => {
+    const amount = grouped && index != null ? profile.items[index][1] + " g" : [quantity, unit].filter(Boolean).join(" ");
+    const common = shared && [shared.quantity, shared.unit].filter(Boolean).join(" ");
+    return displayCase([amount, name].filter(Boolean).join(" ")) + (common ? " (Ortak ölçü: " + common + ")" : "");
+  });
   const image = row.photo ? siteOrigin + "/photo/" + row.id + "/" + row.revision : undefined;
   const schema = {
     "@context": "https://schema.org", "@type": "Recipe", url, name: r.title, description,

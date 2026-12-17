@@ -302,6 +302,9 @@ async function handleRecipe(db, user, apiKey, { requestId, compact, a, id = 0, d
           return error("Bu tarif kaydedildi. Listeyi yenile.", 409);
       }
       const keepPhoto = Boolean(id && data.keepPhoto === true);
+      const oldRows = new Set((previous?.ing || []).map(ingredientIdentity));
+      if (!curatedSource(recipe)) recipe.ing = recipe.ing.flatMap(row =>
+        oldRows.has(ingredientIdentity(row)) ? [row] : splitIngredientRow(row));
       carryIngredients(recipe, previous);
       const warning = await enrichRecipe(db, user, apiKey, recipe, previous, data.retry === true);
       try {

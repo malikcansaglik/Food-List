@@ -190,6 +190,7 @@ function bindPortions(recipe, plan) {
   const people = $("people");
   const weights = [...box.querySelectorAll("#weights input")];
   const labels = box.querySelectorAll(".prepItems strong");
+  const displayRows = ingredientDisplayRows(recipe, plan.profile);
   const calories = box.querySelector(".calBtn");
   const directions = box.querySelectorAll(".directions li");
   let lastCount;
@@ -219,24 +220,24 @@ function bindPortions(recipe, plan) {
       list.append(item);
       return "Diğer ölçülere bak";
     }
-    recipe.ing.forEach(([name, quantity, unit], i) => {
+    displayRows.forEach(({name, quantity, unit, index, grouped, shared}, i) => {
       if (lastCount !== plan.count && /\d|yarım/i.test(name)) labels[i].previousElementSibling.textContent = displayCase(adjustText(name));
-      const map = plan.profile?.ingredientIndexes;
-      const index = map ? map[i] : i;
-      const weightLabel = j => {
-        const [key, grams] = items[j];
-        const ingredient = Array.isArray(key) ? key[0] : nutrientTable[key][0];
-        return kitchenWeight(ingredient, [grams], key);
-      };
-      const group = Array.isArray(index);
-      const custom = !group && items[index] && (!quantity || plan.grams.has(index));
-      const amount = group ? index.map(j => {
-        const ingredient = nutrientTable[items[j][0]][0];
-        return displayCase(ingredient) + " " + (weightLabel(j) ?? exact(ingredient, portionFormat.format(items[j][1]) + " g"));
-      }).join(" · ") : custom ? weightLabel(index) : scaledQuantity(quantity, unit, ratio, name, items[index]?.[0]);
-      labels[i].textContent = amount == null
-        ? exact(name, custom ? portionFormat.format(items[index][1]) + " g" : scaledQuantity(quantity, unit, ratio))
-        : group ? displayCase(amount) : displayMeasure(amount);
+      const item = index == null ? null : items[index];
+      const custom = item && (grouped || !quantity || plan.grams.has(index));
+      let amount = custom ? kitchenWeight(name, [item[1]], item[0]) : scaledQuantity(quantity, unit, ratio, name, item?.[0]);
+      if (custom && amount == null && grouped) amount = portionFormat.format(item[1]) + " g";
+      if (amount == null) amount = exact(name, custom
+        ? portionFormat.format(item[1]) + " g" : scaledQuantity(quantity, unit, ratio));
+      if (shared) {
+        const common = shared.quantity || shared.unit ? scaledQuantity(shared.quantity, shared.unit, ratio) : "";
+        const aggregate = shared.index == null ? null : items[shared.index];
+        const combined = common || (aggregate ? portionFormat.format(aggregate[1]) + " g" : "");
+        if (combined) {
+          if (amount) exact("Ortak ölçü: " + shared.name, combined);
+          else amount = "Ortak ölçü: " + combined;
+        }
+      }
+      labels[i].textContent = displayMeasure(amount || (grouped ? "Miktar belirtilmemiş" : ""));
     });
     details.hidden = !list.childElementCount;
     lastCount = plan.count;
@@ -288,7 +289,7 @@ function ingredientList(recipe, plan) {
     <div class="prepTrack"><i id="prepBar"></i></div>
     <div class="prepHint"><small class="muted">Hazırladığın malzemeleri işaretle.</small>
       <button type="button" class="plain" id="resetPrep">Sıfırla</button></div>
-    <div class="prepItems">${recipe.ing.map(([name]) =>
+    <div class="prepItems">${ingredientDisplayRows(recipe, plan.profile).map(({name}) =>
       `<label><input type="checkbox"><span>${esc(displayCase(name))}</span>
       <strong></strong></label>`).join("")}</div>
     </section>`;
@@ -297,11 +298,16 @@ function ingredientList(recipe, plan) {
 function bindIngredients(recipe) {
   const key = "prep:" + (viewer?.id ?? "guest") + ":" + recipe.id;
   const inputs = [...box.querySelectorAll(".prepItems input[type=checkbox]")];
-  const version = signature({ ing: recipe.ing });
+  const originalVersion = signature({ ing: recipe.ing });
+  const rows = ingredientDisplayRows(recipe, profileFor(recipe));
+  const version = rows.length === recipe.ing.length && rows.every(row => !row.grouped)
+    ? originalVersion : "split:" + signature({ ing: rows.map(row => [row.source, row.name]) });
   try {
     const saved = JSON.parse(localStorage.getItem(key));
     if (saved?.version === version)
       inputs.forEach((input, i) => input.checked = saved.checked.includes(i));
+    else if (saved?.version === originalVersion)
+      inputs.forEach((input, i) => input.checked = saved.checked.includes(rows[i].source));
   } catch {}
 
   function update(save) {

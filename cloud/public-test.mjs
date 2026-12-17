@@ -223,6 +223,14 @@ queries.length = 0;
   await send({a:"delete",id:recipe.id});
   queries.length = 0;
 }
+{
+  const input = {...data, ing: [["Tuz, karabiber", "", ""], ["1,5 g tuz, 2 diş sarımsak", "", ""], ["Lahana, havuç", "1", "bardak"]]};
+  const {recipe: split} = await (await send({a:"save", data:input})).json();
+  assert.deepEqual(split.ing, [["Tuz","",""],["karabiber","",""],["tuz","1,5","g"],["sarımsak","2","diş"],["Lahana, havuç","1","bardak"]]);
+  const html = await (await worker.fetch(new Request(origin + "/tarif/" + split.id), env)).text();
+  assert.ok(html.includes("<li>Tuz</li>") && html.includes("<li>Karabiber</li>"));
+  await send({a:"delete",id:split.id});
+}
 // Exercise the Worker transport without sending recipes or credentials externally.
 const realFetch = globalThis.fetch;
 let calls = 0;
@@ -367,6 +375,27 @@ if (process.argv.includes("--ui")) {
     assert.equal(await page.innerText(".prepItems strong"), "1 su bardağı");
     await click("Kapat");
     await page.evaluate(() => recipeIndex.delete(-99));
+    const separated = await page.evaluate(() => {
+      const ing = [["Lahana, havuç, mantar, taze soğan beyazı", "", ""]];
+      const recipe = {id: -98, title: "Sebzeler", cat: "Salata", fav: false, ing, source: {id: 2704483403, rows: [3]}, steps: ["Karıştır."], photo: "", authorSlug: "test", serv: "1"};
+      const profile = profileFor(recipe);
+      recipeIndex.set(recipe.id, recipe);
+      show(recipe.id);
+      return [ingredientDisplayRows(recipe, profile).map(row => [row.name, row.index != null ? profile.items[row.index][1] : null]),
+        separateIngredients("Ton balığı (süzülmüş ve ufalanmış)"), separateIngredients("Domates, doğranmış"),
+        splitIngredientRow(["1,5 g tuz, 2 diş sarımsak", "", ""]), splitIngredientRow(["Tuz, karabiber", "1", "kaşık"])];
+    });
+    assert.deepEqual(separated, [[["Lahana",40],["havuç",40],["mantar",50],["taze soğan beyazı",null]],
+      ["Ton balığı (süzülmüş ve ufalanmış)"], ["Domates, doğranmış"], [["tuz","1,5","g"],["sarımsak","2","diş"]], [["Tuz, karabiber","1","kaşık"]]]);
+    assert.deepEqual(await page.locator(".prepItems span").allTextContents(), ["Lahana","Havuç","Mantar","Taze soğan beyazı"]);
+    assert.equal(await page.locator(".prepItems input").count(), 4);
+    assert.equal(await page.locator(".prepItems strong").last().textContent(), "Miktar belirtilmemiş");
+    await page.locator(".prepItems input").first().check();
+    assert.equal(await page.innerText("#prepCount"), "1 / 4 hazır");
+    await click("Porsiyonu artır");
+    assert.equal(await page.locator(".prepItems input:checked").count(), 1);
+    await click("Kapat");
+    await page.evaluate(() => {recipeIndex.delete(-98); localStorage.removeItem("prep:" + viewer.id + ":-98");});
     assert.deepEqual(await page.evaluate(() => [
       recipeSteps("1. Suyu ekle 2. Karıştır 3. Pişir"),
       ingredientLine("200g un"), ingredientLine("1 paket vanilin"),

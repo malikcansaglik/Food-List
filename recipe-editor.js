@@ -100,15 +100,10 @@ function previewSteps() {
   $("stepPreview").hidden = steps.length < 2;
 }
 
-function ingredientLine(line) {
-  const text = line.trim().replace(/^(?:[-–—•▪*]\s*|\d+[.)]\s+)/u, "");
-  const match = text.match(/^((?:\d+ )?\d+\/\d+|\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+)?|yarım|çeyrek|bir buçuk)(?:\s*(su bardağı|çay bardağı|yemek kaşığı|tatlı kaşığı|çay kaşığı|adet|tane|diş|dilim|paket|kutu|demet|tutam|kase|gram|gr|g|kg|ml|litre|l))?\s+(.+)$/iu);
-  return match ? [match[3], match[1], match[2] || ""] : [text];
-}
 
 function importIngredients() {
   const input = $("ingredientText");
-  const entries = input.value.split(/\r?\n/).map(ingredientLine).filter(([name]) => name);
+  const entries = input.value.split(/\r?\n/).flatMap(line => separateIngredients(line).map(ingredientLine)).filter(([name]) => name);
   if (!entries.length) return;
   const existing = rows().filter(entry => entry.some(Boolean));
   $("items").innerHTML = [...existing, ...entries].map(row).join("");

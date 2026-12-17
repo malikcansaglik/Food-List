@@ -211,6 +211,83 @@ for (const [name, key] of Object.entries({
   yogurt: 1116, sut: 171265, yumurta: 1123, hardal: 2046,
 })) foodsByName.set(name, String(key));
 
+// Split explicit lists, not preparation notes, alternatives, decimal commas or parentheses.
+function ingredientLine(line) {
+  const text = line.trim().replace(/^(?:[-–—•▪*]\s*|\d+[.)]\s+)/u, "");
+  const match = text.match(/^((?:\d+ )?\d+\/\d+|\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+)?|yarım|çeyrek|bir buçuk)(?:\s*(su bardağı|çay bardağı|yemek kaşığı|tatlı kaşığı|çay kaşığı|adet|tane|diş|dilim|paket|kutu|demet|tutam|kase|gram|gr|g|kg|ml|litre|l))?\s+(.+)$/iu);
+  return match ? [match[3], match[1], match[2] || ""] : [text, "", ""];
+}
+
+function separateIngredients(name) {
+  if (foodsByName.has(foodKey(name)) || /\s(?:veya|ya da|yahut)\s/iu.test(name)) return [name];
+  const parts = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < name.length; i++) {
+    const c = name[i];
+    if (c === "(" || c === "[") depth++;
+    else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
+    else if (!depth && (c === ";" || c === "\n" || c === "," && !(/\d/.test(name[i - 1] || "") && /\d/.test(name[i + 1] || "")))) {
+      parts.push(name.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(name.slice(start).trim());
+  const result = [];
+  for (const part of parts.filter(Boolean)) {
+    if (result.length && /^(?:ince|iri|küp|kucuk|ufak|halka|dogranmis|rendelenmis|suzulmus|ufalanmis|ezilmis|haslanmis|yikanmis|soyulmus|istege bagli|arzuya gore)(?:\s|$)/u.test(foodKey(part))) {
+      result[result.length - 1] += ", " + part;
+      continue;
+    }
+    // "Ve" alone may describe a product; split only recognizable foods or explicit measures.
+    const pair = part.match(/^([^()[\]]+?)\s+ve\s+([^()[\]]+)$/iu);
+    const known = value => foodsByName.has(foodKey(ingredientLine(value)[0])) ||
+      /^(?:tuz|su|karabiber|pul biber|taze sogan beyazi)$/.test(foodKey(value));
+    if (pair && pair.slice(1).every(p => known(p) || ingredientLine(p)[1]))
+      result.push(...pair.slice(1).map(p => p.trim()));
+    else result.push(part);
+  }
+  return result.length > 1 ? result : [name];
+}
+
+// Save independently specified ingredients separately; never copy a shared measure.
+function splitIngredientRow(row) {
+  const [name, quantity, unit] = row;
+  const parts = separateIngredients(name);
+  if (parts.length === 1 || quantity || unit) return [row];
+  return parts.map(ingredientLine);
+}
+
+function ingredientDisplayRows(recipe, profile) {
+  return recipe.ing.flatMap((row, source) => {
+    const [name, quantity, unit] = row;
+    const index = profile?.ingredientIndexes ? profile.ingredientIndexes[source] : profile?.items[source] ? source : null;
+    const parts = separateIngredients(name);
+    if (parts.length === 1 && !Array.isArray(index)) return [{name, quantity, unit, index, source}];
+    const available = Array.isArray(index) ? [...index] : [];
+    const foodName = j => {
+      const key = profile.items[j][0];
+      return Array.isArray(key) ? key[0] : nutrientTable[key][0];
+    };
+    const names = parts.length > 1 ? parts.map(ingredientLine) : available.map(j => [foodName(j), "", ""]);
+    const rows = names.map(([name, ownQuantity, ownUnit]) => {
+      const normalized = foodKey(name).replace(/\s*\(.*$/, "");
+      const key = foodsByName.get(normalized);
+      const match = available.findIndex(j => {
+        const itemKey = profile.items[j][0], label = foodKey(foodName(j));
+        return key != null && String(key) === String(itemKey) ||
+          normalized === label || normalized.startsWith(label + " ") || label.startsWith(normalized + " ");
+      });
+      return {name, quantity: ownQuantity, unit: ownUnit, source, grouped: true,
+        index: match < 0 ? null : available.splice(match, 1)[0]};
+    });
+    for (const j of available) rows.push({name: foodName(j), quantity: "", unit: "", source, grouped: true, index: j});
+    // A single aggregate estimate is not an individual amount.
+    if (quantity || unit || !Array.isArray(index) && index != null)
+      rows[0].shared = {name: row[0], quantity, unit, index: Array.isArray(index) ? null : index};
+    return rows;
+  });
+}
+
 function parseAmount(value) {
   const input = foodKey(value).replace(/^yaklasik /, "")
     .replaceAll("bir bucuk", "1.5").replaceAll("uc bucuk", "3.5")
