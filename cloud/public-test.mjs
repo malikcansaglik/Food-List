@@ -277,7 +277,12 @@ try {
   assert.equal(fallback.recipe.estimates, undefined);
   assert.deepEqual(fallback.recipe.steps, draft.steps);
   const readSaved = () => db.prepare("SELECT data, revision, author_id, fav FROM kitchen WHERE id=?").get(added.id);
+  // Previously processed legacy recipes may still contain a single paragraph.
+  db.prepare("UPDATE kitchen SET data=json_set(data, '$.steps', json(?), '$.directionsEdited', json('true')) WHERE id=?")
+    .run(JSON.stringify([draft.steps.join(" ")]), added.id);
   const before = readSaved();
+  const listed = await (await send({a:"state"})).json();
+  assert.deepEqual(listed.recipes.find(r => r.id === added.id).steps, draft.steps);
   const requests = [];
   let revised = ["Bir kaşık sıvı yağı tavaya ekleyin.", "3 yumurtayı kırıp karıştırın."];
   globalThis.fetch = async (_, options) => {
@@ -287,7 +292,7 @@ try {
     }}]});
   };
   await worker.scheduled({}, env);
-  assert.deepEqual(JSON.parse(readSaved().data).steps, draft.steps);
+  assert.deepEqual(JSON.parse(readSaved().data).steps, [draft.steps.join(" ")]);
   assert.equal(readSaved().revision, before.revision);
   db.prepare("UPDATE kitchen SET data=json_remove(data,'$.directionsAttempt') WHERE id=?").run(added.id);
   revised = added.steps;
@@ -300,7 +305,7 @@ try {
   assert.equal(after.revision, before.revision + 1);
   assert.equal(after.author_id, before.author_id);
   assert.equal(after.fav, before.fav);
-  assert.deepEqual(JSON.parse(after.data), {...JSON.parse(before.data), steps:revised, directionsEdited:true});
+  assert.deepEqual(JSON.parse(after.data), {...JSON.parse(before.data), steps:revised, directionsEdited:2});
   await send({ a: "delete", id: added.id });
 } finally {
   globalThis.fetch = realFetch;
@@ -342,7 +347,7 @@ if (process.argv.includes("--ui")) {
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).first().click();
     assert.deepEqual(await page.evaluate(() => [
-      recipeSteps("1. Suyu ekle 2. Karıştır 3. Pişir", true),
+      recipeSteps("1. Suyu ekle 2. Karıştır 3. Pişir"),
       ingredientLine("200g un"), ingredientLine("1 paket vanilin"),
       scaledQuantity("2 adet", "", 0.5), scaledQuantity("1", "yemek kaşığı", 1/3),
       profileFor({ing:[["Yumurta","2","adet"],["Tuz","",""]]}).missing,
@@ -393,9 +398,10 @@ if (process.argv.includes("--ui")) {
     await fill("steps", "1. Suyu ekle. 2. 10 dk. pişir. Servis et.");
     assert.deepEqual(await page.locator("#stepPreview li").allTextContents(),
       ["Suyu ekle.", "10 dk. pişir.", "Servis et."]);
-    await page.uncheck("#autoSteps");
-    assert.equal(await page.locator("#stepPreview li").count(), 1);
-    await page.check("#autoSteps");
+    assert.equal(await page.locator("#autoSteps").count(), 0);
+    await fill("steps", "Patatesleri yıka. İkiye böl. 20 dk. pişir.");
+    assert.deepEqual(await page.locator("#stepPreview li").allTextContents(),
+      ["Patatesleri yıka.", "İkiye böl.", "20 dk. pişir."]);
     await page.locator("summary").filter({hasText:"Toplu malzeme ekle"}).click();
     await page.fill("#ingredientText", "• 1,5 yemek kaşığı zeytinyağı\n2 diş sarımsak");
     await click("Listeye ekle");
@@ -434,6 +440,20 @@ if (process.argv.includes("--ui")) {
 
     await click("Porsiyonu artır");
     await click("Ölçülerimi kaydet");
+    assert.deepEqual(await page.evaluate(() => {
+      const account = viewer;
+      const recipe = find(Number(box.querySelector("[id^=detail-]").id.slice(7)));
+      try {
+        const own = portionPlan(recipe).count;
+        viewer = {id: -1};
+        const other = portionPlan(recipe).count;
+        viewer = null;
+        const guest = portionPlan(recipe);
+        return [own, other, guest.count, portionPanel(guest).includes("savePortions")];
+      } finally {
+        viewer = account;
+      }
+    }), [2, 1, 1, false]);
     await click("Kapat");
     await click("Tarifi gör →");
     assert.equal(await page.inputValue("#people"), "2");

@@ -554,3 +554,12 @@ function nutritionPlan(recipe) {
 function zeroEnergy([name]) {
   return ["tuz", "su", "sicak su", "soguk su"].includes(foodKey(name));
 }
+
+function recipeSteps(text) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return lines.flatMap(line => line
+    .split(/^\d{1,2}[.)]\s/u.test(line) ? /\s+(?=[•▪]|\d{1,2}[.)]\s)/u : /\s+(?=[•▪]|\d{1,2}\)\s)/u)
+    .map(part => part.replace(/^(?:[-–—]\s+|[•▪*]\s*|\d{1,2}[.)]\s+)/u, ""))
+    .flatMap(part => part.split(/(?<!\b(?:dk|sn|gr|kg|cm|ml|yakl|vb|vs)\.)(?<=[.!?])\s+(?=[\p{L}\d])/iu))
+    .filter(Boolean));
+}

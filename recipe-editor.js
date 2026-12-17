@@ -89,19 +89,9 @@ function updateAuthorChoices() {
 }
 
 let editing;
-function recipeSteps(text, automatic) {
-  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  if (!automatic) return lines;
-  return lines.flatMap(line => line
-    .split(/^\d{1,2}[.)]\s/u.test(line) ? /\s+(?=[•▪]|\d{1,2}[.)]\s)/u : /\s+(?=[•▪]|\d{1,2}\)\s)/u)
-    .map(part => part.replace(/^(?:[-–—•▪*]\s*|\d{1,2}[.)]\s+)/u, ""))
-    .flatMap(part => part.split(/(?<!\b(?:dk|sn|gr|kg|cm|ml|yakl|vb|vs)\.)(?<=[.!?])\s+(?=[\p{L}\d])/iu))
-    .filter(Boolean));
-}
-
 function previewSteps() {
   const text = box.querySelector("[name=steps]").value;
-  const steps = recipeSteps(text, $("autoSteps").checked);
+  const steps = recipeSteps(text);
   $("stepPreview").replaceChildren(...steps.map(step => {
     const item = document.createElement("li");
     item.textContent = step;
@@ -152,7 +142,6 @@ function attachDraft(editor, id, revision) {
       $("ingredientText").value = draft.bulk;
       $("ingredientText").closest("details").open = Boolean(draft.bulk);
       if (draft.bulk) for (const el of editor.querySelectorAll("#items input[required]")) el.required = false;
-      $("autoSteps").checked = draft.auto;
       if (!id && draft.requestId) editor.dataset.requestId = draft.requestId;
       updateAuthorChoices();
       if (viewer.admin && draft.choice) $("authorChoice").value = draft.choice;
@@ -166,8 +155,7 @@ function attachDraft(editor, id, revision) {
     if (!editor.isConnected || !box.open) return;
     const {title,cat,serv,steps,author,authorChoice} = Object.fromEntries(new FormData(editor));
     const data = { title, cat, serv, steps, author, choice: authorChoice, revision,
-      requestId: editor.dataset.requestId, ing: rows(), bulk: $("ingredientText").value,
-      auto: $("autoSteps").checked };
+      requestId: editor.dataset.requestId, ing: rows(), bulk: $("ingredientText").value };
     try {
       sessionStorage.setItem(key, JSON.stringify(data));
       hint.textContent = "Metin taslağı bu sekmede saklandı. Fotoğraflar dahil değil.";
@@ -228,7 +216,6 @@ function edit(id = 0) {
           <label>Her satıra bir malzeme yaz<textarea id="ingredientText" placeholder="2 adet yumurta&#10;1 yemek kaşığı zeytinyağı"></textarea></label>
           <button type="button" id="bulkAdd" onclick="importIngredients()">Listeye ekle</button></details>
           <div id="items">${(r.ing || [[]]).map((x) => row(x)).join("")}</div><button type="button" id="addRow" onclick="$('items').insertAdjacentHTML('beforeend',row())">+ Malzeme</button><label>Hazırlanış<textarea required name="steps">${esc(r.steps?.join("\n"))}</textarea></label>
-          <label><input id="autoSteps" type="checkbox" ${id ? "" : "checked"}> Cümleleri otomatik adımlara ayır</label>
           <ol id="stepPreview" hidden></ol>
           ${id && profileFor(r).missing?.length ? '<label><input type="checkbox" id="retryFood"> Kaydederken eksik besinleri tekrar hesapla</label>' : ""}
           <small>Gemini etkinse başlık, malzemeler ve hazırlanış metni dil düzenlemesi ve besin tahmini için Google’a gönderilir.</small>`,
@@ -246,7 +233,7 @@ function edit(id = 0) {
       for (const name of editor.querySelectorAll("#items .item > input:first-child"))
         name.required = !event.target.value.trim();
     }
-    if (event.target.name === "steps" || event.target.id === "autoSteps") previewSteps();
+    if (event.target.name === "steps") previewSteps();
   };
   editor.addEventListener("click", event => {
     if (event.target.closest("button.plain, #addRow")) editor.dataset.dirty = "true";
@@ -256,7 +243,7 @@ function saveRecipe(d) {
   if (box.querySelector("input[type=file]").disabled)
     return note("Fotoğrafın yüklenmesini bekle.");
   if ($("ingredientText").value.trim()) importIngredients();
-  const steps = recipeSteps(d.steps, $("autoSteps").checked);
+  const steps = recipeSteps(d.steps);
   const ingredients = rows();
   if (!d.title.trim() || !d.cat.trim() || !steps.length) return note("Tarif adı, kategori ve hazırlama adımlarını doldur.");
   if (ingredients.some(row => !row[0])) return note("Boş malzeme satırını doldur veya kaldır.");
@@ -280,7 +267,6 @@ function saveRecipe(d) {
         keepPhoto: photo.startsWith("/photo/"),
         steps,
         retry: $("retryFood")?.checked === true,
-        autoSteps: $("autoSteps").checked,
         ing: ingredients,
       },
     },

@@ -25,6 +25,7 @@ async function publicRoute(path, db) {
     .bind(Number(match[1])).first();
   if (!row) return error("Tarif bulunamadı.", 404);
   const r = JSON.parse(row.data);
+  r.steps = r.steps.flatMap(recipeSteps);
   const url = siteOrigin + path;
   const title = r.title + " tarifi | Malikcan Sağlık Food List";
   const description = r.title + " için malzemeler ve adım adım yapılışı. Porsiyonu seç, ölçüleri ayarla ve tarifi hazırla.";

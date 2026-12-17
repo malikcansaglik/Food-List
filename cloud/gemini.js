@@ -17,7 +17,7 @@ const recipeInstruction = [
   "Başlık ve malzeme adlarında yalnızca yazım ve noktalama düzelt.",
   "Hazırlanışı akıcı, kısa, doğal Türkçe tarif diliyle yeniden ifade et; ekleyin, karıştırın, pişirin gibi tutarlı kibar emir kipleri kullan.",
   "Sayıları (yazıyla verilenler dahil), ölçüleri, malzemeleri, süreleri, sıcaklıkları, işlem sırasını ve anlamı aynen koru. Yeni bilgi, işlem veya öneri ekleme; hiçbir bilgiyi çıkarma.",
-  "steps numarasız adımlar; mevcut adımları mümkün olduğunca koru, names aynı sırada sadece malzeme adları.",
+  "steps numarasız adımlar; tek paragraftaki her işlem cümlesini ayrı bir adıma ayır, mevcut adımları birleştirme, names aynı sırada sadece malzeme adları.",
   "Yalnız missing dizisindeki sıfır tabanlı indeksler için estimates üret:",
   "[indeks,tarifteki toplam gram,100g için kcal,protein g,yağ g,karbonhidrat g].",
   "Miktar veya ürün belirsizse o satırı atla. Tahmin yoksa boş dizi döndür.",
@@ -60,15 +60,13 @@ function spellingOnly(before, after) {
 }
 
 // Allow natural phrasing in directions, but reject empty, oversized or quantity-changing rewrites.
-function safeDirections(before, after, autoSteps) {
+function safeDirections(before, after) {
   if (!Array.isArray(after) || !after.length || !after.every(text) ||
-      (!autoSteps && before.length !== after.length)) return false;
+      after.flatMap(recipeSteps).length < before.length) return false;
   const quantities = s => foodKey(s).match(/\d+(?:[.,/]\d+)*|[¼½¾⅓⅔⅛⅜⅝⅞]|(?<!\p{L})(?:sifir|bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on|yirmi|otuz|kirk|elli|altmis|yetmis|seksen|doksan|yuz|bin|yarim|ceyrek|bucuk)(?!\p{L})/gu) || [];
   const valid = (a, b) => b.length <= a.length * 2 + 40 &&
     JSON.stringify(quantities(a)) === JSON.stringify(quantities(b));
-  return autoSteps
-    ? valid(before.join(" "), after.join(" "))
-    : before.every((step, i) => valid(step, after[i]));
+  return after.every(step => recipeSteps(step).length > 0) && valid(before.join(" "), after.join(" "));
 }
 
 function validEstimate(values) {
@@ -78,15 +76,15 @@ function validEstimate(values) {
     Math.abs(kcal - 4 * (protein + carbs) - 9 * fat) <= Math.max(25, kcal * 0.3);
 }
 
-function applyGemini(recipe, result, missing, autoSteps, needsEditing) {
+function applyGemini(recipe, result, missing, needsEditing) {
   const { title, steps, names, estimates } = result;
   if (!Array.isArray(steps) || !steps.length || !steps.every(text) ||
       !Array.isArray(names) || names.length !== recipe.ing.length ||
       !Array.isArray(estimates)) throw Error("Invalid response");
   if (spellingOnly(recipe.title, title)) recipe.title = title.trim();
-  if (needsEditing && safeDirections(recipe.steps, steps, autoSteps)) {
-    recipe.steps = steps.map(s => s.trim());
-    recipe.directionsEdited = true;
+  if (needsEditing && safeDirections(recipe.steps, steps)) {
+    recipe.steps = steps.flatMap(recipeSteps);
+    recipe.directionsEdited = 2;
   }
   for (const [i, row] of recipe.ing.entries()) {
     if (!foodsByName.has(foodKey(row[0])) && spellingOnly(row[0], names[i]))
@@ -134,10 +132,10 @@ async function cachedFoods(db, recipe, missing) {
   return keys;
 }
 
-async function enrichRecipe(db, user, key, recipe, previous, autoSteps, retry) {
+async function enrichRecipe(db, user, key, recipe, previous, retry) {
   const { title, steps, ing } = recipe;
   const sameSteps = previous && JSON.stringify(previous.steps) === JSON.stringify(steps);
-  if (sameSteps && previous.directionsEdited === true) recipe.directionsEdited = true;
+  if (sameSteps && previous.directionsEdited === 2) recipe.directionsEdited = 2;
   const sameText = previous?.title === title && sameSteps;
   if (!retry && sameText && JSON.stringify(previous.ing) === JSON.stringify(ing)) return;
   const plan = nutritionPlan(recipe);
@@ -165,7 +163,7 @@ async function enrichRecipe(db, user, key, recipe, previous, autoSteps, retry) {
       result.names = ing.map(row => row[0]);
       result.estimates = result.estimates.filter(Array.isArray).map(([i, ...v]) => [indexes[i], ...v]);
     }
-    applyGemini(recipe, result, missing, autoSteps, needsEditing);
+    applyGemini(recipe, result, missing, needsEditing);
     const fresh = [];
     for (const i of missing) {
       const values = recipe.estimates?.[i];
@@ -193,17 +191,18 @@ async function polishPendingDirections(db, key) {
   if (!key) return;
   const { results } = await db.prepare(`
     SELECT id, revision, json_extract(data, '$.steps') AS steps
-    FROM kitchen WHERE json_extract(data, '$.directionsEdited') IS NOT 1
+    FROM kitchen WHERE json_extract(data, '$.directionsEdited') IS NOT 2
       AND coalesce(json_extract(data, '$.directionsAttempt'), 0) < unixepoch()-3600
     ORDER BY coalesce(json_extract(data, '$.directionsAttempt'), 0), id LIMIT 10
   `).all();
   for (const row of results) {
-    const steps = JSON.parse(row.steps);
+    const original = JSON.parse(row.steps);
+    const steps = original.flatMap(recipeSteps);
     if (!await reserveGeminiCall(db)) break;
     // Rotate failures to the back and prevent a concurrent run from claiming the same revision.
     const claim = await db.prepare(`
       UPDATE kitchen SET data=json_set(data, '$.directionsAttempt', unixepoch())
-      WHERE id=? AND revision=? AND json_extract(data, '$.directionsEdited') IS NOT 1
+      WHERE id=? AND revision=? AND json_extract(data, '$.directionsEdited') IS NOT 2
         AND coalesce(json_extract(data, '$.directionsAttempt'), 0) < unixepoch()-3600
       RETURNING id
     `).bind(row.id, row.revision).first();
@@ -211,16 +210,16 @@ async function polishPendingDirections(db, key) {
     let corrected;
     try {
       const result = await requestGemini(key, JSON.stringify({title:"", steps, ing:[], missing:[]}));
-      if (!safeDirections(steps, result.steps, false)) continue;
-      corrected = result.steps.map(step => step.trim());
+      if (!safeDirections(steps, result.steps)) continue;
+      corrected = result.steps.flatMap(recipeSteps);
     } catch {
       console.warn("Gemini hazırlık adımlarını işleyemedi", row.id);
       continue;
     }
-    const changed = JSON.stringify(steps) !== JSON.stringify(corrected);
+    const changed = JSON.stringify(original) !== JSON.stringify(corrected);
     await db.prepare(`
       UPDATE kitchen SET data=json_set(json_remove(data, '$.directionsAttempt'),
-        '$.steps', json(?), '$.directionsEdited', json('true')), revision=revision+?
+        '$.steps', json(?), '$.directionsEdited', 2), revision=revision+?
       WHERE id=? AND revision=?
     `).bind(JSON.stringify(corrected), Number(changed), row.id, row.revision).run();
   }

@@ -45,16 +45,17 @@ async function optimizePhoto(file, original) {
 
 // Keep the original quantities intact. Overrides are grams per person.
 function portionKey(recipe) {
-  return "portion:" + (viewer?.id ?? "guest") + ":" + recipe.id;
+  return "portion:" + viewer.id + ":" + recipe.id;
 }
 
 function savePortions(recipe, plan) {
+  if (!viewer) return;
   try {
     localStorage.setItem(portionKey(recipe), JSON.stringify({
       revision: recipe.revision, count: plan.count, grams: [...plan.grams],
     }));
     plan.saved = true;
-    $("portionStatus").textContent = "Ölçülerin bu cihazda kaydedildi.";
+    $("portionStatus").textContent = "Ölçülerin bu tarayıcıda yalnızca senin profilin için kaydedildi.";
   } catch { note("Ölçüler kaydedilemedi."); }
 }
 
@@ -64,7 +65,7 @@ function portionPlan(recipe) {
     base: Number(recipe.serv) || profile.servings || 1,
     count: 1, grams: new Map(), profile: profile.items.length ? profile : null,
   };
-  if (!recipe.id) return plan;
+  if (!recipe.id || !viewer) return plan;
   try {
     const saved = JSON.parse(localStorage.getItem(portionKey(recipe)));
     if (saved && saved.revision === recipe.revision && Number.isSafeInteger(saved.count) && saved.count > 0) {
@@ -110,10 +111,10 @@ function portionPanel(plan) {
   </div>
   <small class="muted">Orijinal tarif ${plan.base} kişilik. Değişiklikler yalnızca sana görünür.</small>
   <div class="portionButtons">
-    <button type="button" id="savePortions">Ölçülerimi kaydet</button>
+    ${viewer ? '<button type="button" id="savePortions">Ölçülerimi kaydet</button>' : ""}
     <button type="button" id="defaultPortions" class="plain">Tek kişiliğe dön</button>
   </div>
-  <small id="portionStatus" role="status">${plan.saved ? "Bu cihazdaki kayıtlı ölçüler kullanılıyor." : ""}</small>
+  <small id="portionStatus" role="status">${plan.saved ? "Bu tarayıcıda profiline kaydettiğin ölçüler kullanılıyor." : ""}</small>
   ${plan.profile ? `<details id="weights"><summary>Gramları ayarla</summary>
     <p class="muted">Seçilen kişi sayısı için tahmini toplam gramlar. Yaptığın değişiklikler kalori hesabına yansır.</p>
     ${plan.profile.items.map(([key], i) => `<label class="gramRow"><span>${esc(Array.isArray(key) ? key[0] : nutrientTable[key][0])}</span>
@@ -175,9 +176,9 @@ function bindPortions(recipe, plan) {
       refresh();
     }
   }
-  $("savePortions").onclick = () => savePortions(recipe, plan);
+  if (viewer) $("savePortions").onclick = () => savePortions(recipe, plan);
   $("defaultPortions").onclick = () => {
-    try { localStorage.removeItem(portionKey(recipe)); } catch { return note("Ölçüler silinemedi."); }
+    try { if (viewer) localStorage.removeItem(portionKey(recipe)); } catch { return note("Ölçüler silinemedi."); }
     plan.grams.clear();
     plan.saved = false;
     change(1);

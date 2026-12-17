@@ -42,6 +42,8 @@ function normalizeRecipe(data) {
   )
     return null;
   if (!Array.isArray(steps) || !steps.length || !steps.every(text)) return null;
+  const directions = steps.flatMap(recipeSteps);
+  if (!directions.length) return null;
   return {
     title: data.title.trim(),
     cat: categoryName(data.cat),
@@ -49,7 +51,7 @@ function normalizeRecipe(data) {
     serv,
     photo,
     ing: ing.map((row) => row.map((value) => value.trim())),
-    steps: steps.map((step) => step.trim()),
+    steps: directions,
   };
 }
 
@@ -152,6 +154,7 @@ async function servePhoto(db, id, revision) {
 
 function recipeFromRow(row) {
   const { desc, directionsEdited, directionsAttempt, ...recipe } = JSON.parse(row.data);
+  if (recipe.steps) recipe.steps = recipe.steps.flatMap(recipeSteps);
   return { ...recipe, cat: categoryName(recipe.cat), revision: row.revision, author: row.name, authorSlug: row.slug, id: row.id, fav: Boolean(row.fav) };
 }
 
@@ -239,7 +242,7 @@ async function handleRecipe(db, user, apiKey, { requestId, compact, a, id = 0, d
     if (!Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return error("Geçersiz tarif.", 400);
     const row = await db.prepare("SELECT json_extract(data,'$.steps') steps FROM kitchen WHERE id=? AND revision=?")
       .bind(id,revision).first();
-    return row ? json({steps:JSON.parse(row.steps)}) : error("Tarif değişti. Listeyi yenile.",409);
+    return row ? json({steps:JSON.parse(row.steps).flatMap(recipeSteps)}) : error("Tarif değişti. Listeyi yenile.",409);
   }
   if (!user) return error("Bu işlem için giriş yap.", 401);
   if (a === "authors" && user.admin) {
@@ -300,7 +303,7 @@ async function handleRecipe(db, user, apiKey, { requestId, compact, a, id = 0, d
       }
       const keepPhoto = Boolean(id && data.keepPhoto === true);
       carryIngredients(recipe, previous);
-      const warning = await enrichRecipe(db, user, apiKey, recipe, previous, data.autoSteps !== false, data.retry === true);
+      const warning = await enrichRecipe(db, user, apiKey, recipe, previous, data.retry === true);
       try {
         change = await saveRecipe(db, id, recipe, data.authorChoice, revision, keepPhoto, requestKey);
       } catch (e) {
