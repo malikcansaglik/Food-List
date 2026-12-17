@@ -233,18 +233,24 @@ try {
     assert.equal(options.headers["x-goog-api-key"], "test-only");
     const payload = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
     assert.deepEqual(Object.keys(payload), ["title", "steps", "ing", "missing"]);
-    assert.deepEqual(payload.missing, [1]);
+    assert.deepEqual(payload.missing, calls === 1 ? [1] : []);
+    const directions = [
+      ["Bir kaşık sıvı yağı tavaya ekleyin.", "2 yumurtayı kırıp karıştırın."],
+      ["Karıştırın."],
+      ["Pişirin."],
+      ["3 yumurtayı kırın."],
+    ];
     const answer = {
-      title: "Deneme", steps: ["Karıştır.", "Pişir."], names: ["Yumurta", "Test unu"],
-      estimates: [[0, 200, 0, 0, 0, 0], [1, 300, 350, 10, 2, 73]],
+      title: "Deneme", steps: directions[calls - 1], names: payload.ing.map(row => row[0]),
+      estimates: calls === 1 ? [[0, 200, 0, 0, 0, 0], [1, 300, 350, 10, 2, 73]] : [],
     };
     return Response.json({ candidates: [{ finishReason: "STOP",
       content: { parts: [{ text: JSON.stringify(answer) }] } }] });
   };
-  const draft = { ...data, title: "deneme", steps: ["karıştır pişir"],
+  const draft = { ...data, title: "deneme", steps: ["bir kaşık sıvı yağı tavaya at.", "2 yumurtayı kır ve karıştır."],
     ing: [["Yumurta", "1", "adet"], ["Test unu", "50", "g"]] };
   const added = (await (await send({ a: "save", data: draft })).json()).recipe;
-  assert.deepEqual(added.steps, ["Karıştır.", "Pişir."]);
+  assert.deepEqual(added.steps, ["Bir kaşık sıvı yağı tavaya ekleyin.", "2 yumurtayı kırıp karıştırın."]);
   assert.deepEqual(added.estimates, { 1: [50, 350, 10, 2, 73] });
   const edited = (await (await send({ a: "save", id: added.id, revision: added.revision,
     data: { ...added, serv: "3", estimates: {} } })).json()).recipe;
@@ -253,11 +259,17 @@ try {
   const cached = (await (await send({ a:"save", data: { ...draft, steps:["Karıştır."],
     ing:[["Test unu","100","g"],["Tuz","",""]] } })).json()).recipe;
   assert.deepEqual(cached.estimates, {0:[100,350,10,2,73]});
-  assert.equal(calls, 1);
+  assert.deepEqual(cached.steps, ["Karıştırın."]);
+  assert.equal(calls, 2);
   await send({ a:"delete", id:cached.id });
-  const local = (await (await send({a:"save", data:{...data,steps:["Pişir."],ing:[["Yumurta","1","adet"]]}})).json()).recipe;
-  assert.equal(calls, 1);
+  const local = (await (await send({a:"save", data:{...data,autoSteps:false,steps:["Pişir."],ing:[["Yumurta","1","adet"]]}})).json()).recipe;
+  assert.deepEqual(local.steps, ["Pişirin."]);
+  assert.equal(calls, 3);
   await send({ a:"delete", id:local.id });
+  const unsafe = (await (await send({a:"save", data:{...data,steps:["2 yumurtayı kır."],ing:[["Yumurta","2","adet"]]}})).json()).recipe;
+  assert.deepEqual(unsafe.steps, ["2 yumurtayı kır."]);
+  assert.equal(calls, 4);
+  await send({ a:"delete", id:unsafe.id });
   globalThis.fetch = async () => new Response("", { status: 429 });
   const fallback = await (await send({ a: "save", id: added.id, revision: edited.revision,
     data: { ...draft, ing: [["Başka un", "20", "g"]] } })).json();
@@ -310,6 +322,11 @@ if (process.argv.includes("--ui")) {
       scaledQuantity("2 adet", "", 0.5), scaledQuantity("1", "yemek kaşığı", 1/3),
       profileFor({ing:[["Yumurta","2","adet"],["Tuz","",""]]}).missing,
     ]), [["Suyu ekle", "Karıştır", "Pişir"], ["un","200","g"], ["vanilin","1","paket"], "1 adet","1 çay kaşığı", []]);
+    assert.deepEqual(await page.evaluate(() => {
+      const recipe = { ing: [["Sıvı yağ", "1", "kaşık"]], estimates: { 0: [15, 900, 0, 100, 0] } };
+      const profile = profileFor(recipe);
+      return [profile.estimated, calculateNutrition(profile.items).rows[0].name];
+    }), [true, "Sıvı yağ"]);
     const portions = await page.evaluate(() => {
       const sample = { serv: "2", ing: [["Yumurta", "2", "adet"]] };
       const plan = portionPlan(sample);

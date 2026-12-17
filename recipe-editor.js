@@ -231,7 +231,7 @@ function edit(id = 0) {
           <label><input id="autoSteps" type="checkbox" ${id ? "" : "checked"}> Cümleleri otomatik adımlara ayır</label>
           <ol id="stepPreview" hidden></ol>
           ${id && profileFor(r).missing?.length ? '<label><input type="checkbox" id="retryFood"> Kaydederken eksik besinleri tekrar hesapla</label>' : ""}
-          <small>Gemini etkinse başlık, malzemeler ve hazırlanış metni yazım düzeltmesi ve besin tahmini için Google’a gönderilir.</small>`,
+          <small>Gemini etkinse başlık, malzemeler ve hazırlanış metni dil düzenlemesi ve besin tahmini için Google’a gönderilir.</small>`,
       ),
   );
   updateAuthorChoices();

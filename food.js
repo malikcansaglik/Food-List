@@ -540,7 +540,7 @@ function nutritionPlan(recipe) {
     if (!item && recipe.estimates?.[i]) {
       const [grams, ...values] = recipe.estimates[i];
       const key = foodsByName.get(foodKey(row[0]));
-      item = [key || [row[0] + " (Gemini)", ...values], grams];
+      item = [key || [row[0], ...values], grams];
       estimated = true;
     }
     if (!item && !zeroEnergy(row)) missing.push(i);
