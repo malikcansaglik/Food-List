@@ -21,9 +21,9 @@ const run = (args, read = false) =>
   });
 const cf = (args, read = false) =>
   run(["node_modules/wrangler/bin/wrangler.js", ...args], read);
-function build() {
+function build(ui = false) {
   run(["cloud/public.cjs"]);
-  run(["cloud/public-test.mjs"]);
+  run(["cloud/public-test.mjs", ...(ui ? ["--ui"] : [])]);
   run(["cloud/d1-test.mjs"]);
 }
 function deploy() {
@@ -68,7 +68,7 @@ switch (action) {
     await import("./preview.mjs");
     break;
   case "test":
-    build();
+    build(process.argv.includes("--ui"));
     break;
   case "login":
     cf([

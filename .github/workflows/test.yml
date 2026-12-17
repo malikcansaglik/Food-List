@@ -1,0 +1,32 @@
+name: Food List tests
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: food-list-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install Playwright
+        run: npm install --prefix .local/ui --no-save --package-lock=false --no-audit --no-fund playwright@1.56.1
+      - name: Verify Chrome
+        run: google-chrome --version
+      - name: Run API, UI and D1 tests
+        run: npm test -- --ui
+        env:
+          NODE_PATH: ${{ github.workspace }}/.local/ui/node_modules
+          CI: 'true'
