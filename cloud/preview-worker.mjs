@@ -32,8 +32,8 @@ export default {
     headers.set("X-Food-List-Preview", env.PREVIEW_COMMIT || "preview");
     headers.delete("ETag");
     if (response.ok && request.method === "GET" && headers.get("Content-Type")?.startsWith("text/html")) {
-      const html = (await response.text()).replace(/<body(?:\s[^>]*)?>/i, tag => tag +
-        '<div role="status" style="background:#f7e6ae;color:#412f0b;text-align:center;padding:8px;font:600 14px system-ui">ÖNİZLEME · Yalnızca deneme verileri · Canlı site değil</div>');
+      const html = (await response.text()).replace(/<header(?:\s[^>]*)?>/i, tag =>
+        '<div role="status" style="background:#f7e6ae;color:#412f0b;text-align:center;padding:8px;font:600 14px system-ui">ÖNİZLEME · Yalnızca deneme verileri · Canlı site değil</div>' + tag);
       headers.delete("Content-Length");
       return new Response(html, {status: response.status, headers});
     }
