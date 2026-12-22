@@ -114,6 +114,7 @@ function bindPortions(recipe, plan, displayRows) {
   const people = $("people");
   const weights = [...box.querySelectorAll("#weights input")];
   const labels = box.querySelectorAll(".prepItems strong");
+  const sourceRows = curatedSource(recipe)?.rows;
   const syncNutrition = plan.profile && bindNutrition(plan, change);
   const directions = box.querySelectorAll(".directions li span");
   let lastCount;
@@ -143,10 +144,12 @@ function bindPortions(recipe, plan, displayRows) {
       list.append(item);
       return "Diğer ölçülere bak";
     }
-    displayRows.forEach(({name, quantity, unit, index, grouped, shared}, i) => {
+    displayRows.forEach(({name, quantity, unit, index, grouped, shared, source}, i) => {
       if (lastCount !== plan.count && /\d|yarım/i.test(name)) labels[i].previousElementSibling.textContent = displayCase(adjustText(name));
       const item = index == null ? null : items[index];
-      const custom = item && (grouped || !quantity || plan.grams.has(index));
+      // A curated row uses the same weight for display and nutrition.
+      const custom = item && (grouped || !quantity || plan.grams.has(index) ||
+        (sourceRows?.[source] != null && foodWeights[item[0]]));
       let amount = custom ? kitchenWeight(name, [item[1]], item[0]) : scaledQuantity(quantity, unit, ratio, name, item?.[0]);
       if (amount == null || isMassMeasure(amount)) amount = exact(name, custom
         ? portionFormat.format(item[1]) + " g" : scaledQuantity(quantity, unit, ratio, undefined, undefined, true));

@@ -126,7 +126,16 @@ const nutrientTable = {
   175202: ["Kuru fasulye",333,23.36,0.85,60.27,175202],
 };
 // USDA SR Legacy portion weights (grams). A salmon slice is an estimate.
+// Approximate household weights in grams. Cup entries refer to 240 ml.
 const foodWeights = {
+  1: {piece: 100}, 5062: {piece: 200}, 1009: {slice: 25},
+  11352: {piece: 150}, 174354: {piece: 35}, 1033: {spoon: 5},
+  171796: {cup: 200}, 168927: {cup: 100}, 12155: {piece: 5},
+  4: {cup: 180}, 11677: {piece: 25}, 171563: {piece: 10},
+  3: {portion: 150}, 2044: {leaf: 0.5}, 175142: {fillet: 175},
+  11959: {bunch: 100}, 9286: {cup: 174}, 2: {spoon: 20},
+  171060: {portion: 125}, 5096: {piece: 120}, 11109: {handful: 40},
+  173954: {cup: 155}, 15121: {portion: 80}, 2054: {spoon: 8},
   1001: {spoon: 14.2,cup: 227},
   1053: {spoon: 15},
   1116: {cup: 245},
@@ -147,7 +156,7 @@ const foodWeights = {
   11216: {tsp: 2},
   11260: {piece: 18,slice: 6},
   11282: {piece: 110},
-  11291: {piece: 15},
+  11291: {piece: 15,stem: 15},
   11333: {spoon: 9.3,piece: 119},
   11529: {piece: 123},
   11546: {cup: 262,spoon: 16},
@@ -166,7 +175,7 @@ const foodWeights = {
   169291: {piece: 196,slice: 9.9},
   169593: {cup: 86,spoon: 5.4},
   169703: {cup: 185},
-  169731: {cup: 38},
+  169731: {cup: 38,portion: 75},
   169741: {cup: 104},
   169756: {cup: 185},
   170110: {spoon: 11.6},
@@ -300,6 +309,10 @@ function ingredientDisplayRows(recipe, profile) {
 
 function parseAmount(value) {
   const input = foodKey(value).replace(/^yaklasik /, "")
+    .replace(/^(\d+) bucuk$/, "$1.5").replace(" tam ", " ")
+    .replace("altida bir", "1/6").replace("ucte bir", "1/3")
+    .replace("ucte iki", "2/3").replace("dortte uc", "3/4")
+    .replace(/^(\d+) ceyrek$/, "$1 1/4")
     .replaceAll("bir bucuk", "1.5").replaceAll("uc bucuk", "3.5")
     .replaceAll("yarim", "0.5").replaceAll("ceyrek", "0.25")
     .replace(/\biki\b/g, "2").replace(/\bdort\b/g, "4").replaceAll(",", ".");
@@ -320,16 +333,20 @@ function splitMeasure(quantity, unit) {
 function ingredientGrams(key, quantity, unit) {
   const [amount, measure] = splitMeasure(quantity, unit);
   const count = parseAmount(amount);
+  return count * unitGrams(key, measure);
+}
+
+function unitGrams(key, measure) {
   const w = foodWeights[key] || {};
   const ml = w.cup / 240 || w.spoon / 15 || w.tsp / 5;
-  const factor = {
+  return {
+    dal: w.stem, avuc: w.handful, demet: w.bunch, fileto: w.fillet, porsiyon: w.portion, yaprak: w.leaf,
     g: 1, gr: 1, gram: 1, kg: 1000, kilogram: 1000,
     ml, l: ml * 1000, litre: ml * 1000, "su bardagi": ml * 200,
     "cay kasigi": w.tsp || ml * 5, "tatli kasigi": ml * 10,
     "yemek kasigi": w.spoon || ml * 15,
     "": w.piece, adet: w.piece, tane: w.piece, dis: w.clove, dilim: w.slice,
   }[foodKey(measure)];
-  return count * factor;
 }
 
 function localIngredient([name, quantity, unit]) {
@@ -652,11 +669,6 @@ const portionFormat = new Intl.NumberFormat("tr-TR", {
 });
 
 // Display estimates only. Keep nutrition and saved weights in grams.
-const kitchenWeights = {
-  1: {piece: 100}, 5062: {piece: 200}, 1009: {slice: 25},
-  11352: {piece: 150}, 174354: {piece: 35}, 1033: {spoon: 5},
-  171796: {cup: 200}, 168927: {cup: 100}, 12155: {piece: 5},
-};
 const kitchenAliases = new Map(Object.entries({
   yufka: 1, tavuk: 5062, "tavuk gogsu": 5062, misir: 11172,
   "kirmizi biber": 11821, salca: 11546, "kuzu bobregi": 174354,
@@ -679,7 +691,7 @@ function kitchenNumber(n) {
 
 // Use familiar household fractions; retain precise amounts separately.
 function kitchenRange(amounts, label, precise = false) {
-  const household = /^(?:adet|tane|dis|dilim|paket|kutu|demet|tutam|kase|bardak|kasik|su bardagi|cay bardagi|yemek kasigi|tatli kasigi|cay kasigi|)$/u.test(foodKey(label));
+  const household = /^(?:adet|tane|dis|dilim|avuc|demet|fileto|porsiyon|yaprak|paket|kutu|demet|tutam|kase|bardak|kasik|su bardagi|cay bardagi|yemek kasigi|tatli kasigi|cay kasigi|)$/u.test(foodKey(label));
   let values = amounts;
   let approximate = false;
   if (!precise && amounts.length === 2 && amounts[0] >= 1 && /^(adet|tane)$/.test(foodKey(label)))
@@ -704,34 +716,36 @@ function kitchenRange(amounts, label, precise = false) {
 
 function kitchenWeight(name, amounts, key) {
   const ingredient = foodKey(name).replace(/\s*\(.*$/, "");
-  const id = kitchenAliases.get(ingredient) ?? foodsByName.get(ingredient) ?? key;
-  const weights = kitchenWeights[id] ?? foodWeights[id] ?? {};
+  const id = key ?? kitchenAliases.get(ingredient) ?? foodsByName.get(ingredient);
+  const w = foodWeights[id];
   const largest = Math.max(...amounts);
   if (!largest) return "0";
-  const spoon = weights.spoon || weights.cup / 16 || weights.tsp * 3;
-  const piece = weights.clove || weights.piece || weights.slice;
-  let size = piece;
-  let label = weights.clove ? "diş" : weights.piece ? "adet" : "dilim";
-  if (!piece || (largest < piece / 5 && spoon)) {
-    if (largest >= spoon * 6 && weights.cup) {
-      size = weights.cup * 200 / 240;
-      label = "su bardağı";
-    } else if (largest < spoon * 0.7) {
-      size = weights.tsp || spoon / 3;
-      label = "çay kaşığı";
-    } else {
-      size = spoon;
-      label = "yemek kaşığı";
-    }
+  if (!w) return null;
+  const spoon = unitGrams(id, "yemek kaşığı");
+  const labels = ["porsiyon", "fileto", "avuç", "demet", "yaprak", "dal", "diş"];
+  if (w.piece && (largest >= w.piece / 5 || !spoon) && Number(id) !== 9152)
+    labels.push("adet");
+  if (!w.piece) labels.push("dilim");
+  if (largest >= spoon * 6 && w.cup) labels.push("su bardağı");
+  if (largest >= spoon * 0.7 && !(w.tsp && largest < spoon)) labels.push("yemek kaşığı");
+  labels.push("çay kaşığı");
+  for (const label of labels) {
+    const size = unitGrams(id, label);
+    if (!size) continue;
+    const values = amounts.map(g => g / size);
+    // Check the final rounded value against the original, never round twice.
+    const rounded = values.map(n => {
+      const scale = n >= 1.5 ? 2 : 4;
+      return Math.round(n * scale) / scale;
+    });
+    if (values.every((n,i) => Math.abs(n - rounded[i]) <= n * 0.1))
+      return kitchenRange(rounded, label);
+    const simple = kitchenRange(values, label);
+    if (simple) return simple;
+    const decimals = values.map(n => Number(n.toPrecision(2)));
+    return kitchenRange(decimals, label, true);
   }
-  if (!size) return null;
-  const values = amounts.map(g => {
-    const n = g / size;
-    if (n < 0.125) return n;
-    const subdivisions = n >= 1.75 ? 2 : n < 0.2 ? 6 : 4;
-    return Math.round(n * subdivisions) / subdivisions || n;
-  });
-  return kitchenRange(values, label);
+  return null;
 }
 
 function scaledQuantity(quantity, unit, ratio, name, key, precise = false) {

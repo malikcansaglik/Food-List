@@ -398,11 +398,29 @@ if (process.argv.includes("--ui")) {
       ["Ton balığı (süzülmüş ve ufalanmış)"], ["Domates, doğranmış"], [["tuz","1,5","g"],["sarımsak","2","diş"]], [["Tuz, karabiber","1","kaşık"]],
       [["lahana, havuç","1","su bardağı"]], [["yumurta","1",""],["tuz","",""]]]);
     assert.deepEqual(await page.locator(".prepItems span").allTextContents(), ["Lahana","Havuç","Mantar","Taze soğan beyazı"]);
+    // Exercise the actual Turkish labels, including rounded and mixed fractions.
+    assert.deepEqual(await page.evaluate(() => {
+      const failures = [];
+      for (const profile of Object.values(profiles)) {
+        for (const count of new Set([1, 2, 4, profile.servings])) {
+          const items = portionItems({profile, base: profile.servings, count, grams: new Map()});
+          for (const [key, grams] of items) {
+            const name = nutrientTable[key][0];
+            const text = kitchenWeight(name, [grams], key);
+            const parts = text?.match(/^(.+?) (su bardağı|yemek kaşığı|çay kaşığı|\S+)$/u);
+            const back = parts && ingredientGrams(key, parts[1], parts[2]);
+            if (!Number.isFinite(back) || Math.abs(back - grams) > grams * 0.15)
+              failures.push({name, grams, text, back});
+          }
+        }
+      }
+      return failures;
+    }), []);
     assert.equal(await page.locator(".prepItems input").count(), 4);
     assert.deepEqual(await page.locator(".prepItems strong").allTextContents(),
-      ["Diğer ölçülere bak", "Dörtte üç adet", "3 adet", "Miktar belirtilmemiş"]);
-    assert.equal(await page.locator("#exactMeasures").isVisible(), true);
-    assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), ["Lahana · 40 g"]);
+      ["1 avuç", "Yaklaşık üçte iki adet", "3 adet", "Miktar belirtilmemiş"]);
+    assert.equal(await page.locator("#exactMeasures").isVisible(), false);
+    assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), []);
     await click("1. adımı tamamla");
     await click("Kalorileri gör");
     assert(await page.locator("#nutrition").isVisible());
@@ -416,8 +434,8 @@ if (process.argv.includes("--ui")) {
     assert.equal(await page.innerText("#prepCount"), "1 / 4 hazır");
     await click("Porsiyonu artır");
     assert.equal(await page.locator(".prepItems input:checked").count(), 1);
-    assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), ["Lahana · 80 g"]);
-    assert.equal(await page.locator(".prepItems strong").first().textContent(), "Diğer ölçülere bak");
+    assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), []);
+    assert.equal(await page.locator(".prepItems strong").first().textContent(), "2 avuç");
     await click("Kapat");
     await page.evaluate(() => {recipeIndex.delete(-98); localStorage.removeItem("prep:" + viewer.id + ":-98");});
     assert.deepEqual(await page.evaluate(() => [
