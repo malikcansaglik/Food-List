@@ -103,13 +103,19 @@ function portionPanel(plan) {
   </details>` : ""}`;
 }
 
-function bindPortions(recipe, plan) {
+const ingredientCache = new WeakMap();
+function displayIngredients(recipe) {
+  if (!ingredientCache.has(recipe))
+    ingredientCache.set(recipe, ingredientDisplayRows(recipe, profileFor(recipe)));
+  return ingredientCache.get(recipe);
+}
+
+function bindPortions(recipe, plan, displayRows) {
   const people = $("people");
   const weights = [...box.querySelectorAll("#weights input")];
   const labels = box.querySelectorAll(".prepItems strong");
-  const displayRows = ingredientDisplayRows(recipe, plan.profile);
-  const calories = box.querySelector(".calBtn");
-  const directions = box.querySelectorAll(".directions li");
+  const syncNutrition = plan.profile && bindNutrition(plan, change);
+  const directions = box.querySelectorAll(".directions li span");
   let lastCount;
   function refresh() {
     if (lastCount != null && plan.saved) {
@@ -164,7 +170,9 @@ function bindPortions(recipe, plan) {
     weights.forEach((input, i) => input.value = Number(items[i][1].toFixed(4)));
     $("resetWeights").disabled = !plan.grams.size;
     $("adjusted").hidden = !plan.grams.size;
-    $("energyTotal").textContent = "≈ " + totalFormat.format(calculateNutrition(items).sums[0]) + (plan.profile.missing?.length ? " kcal · kısmi hesap" : " kcal · toplam");
+    const totals = calculateNutrition(items);
+    syncNutrition(totals);
+    $("energyTotal").textContent = "≈ " + totalFormat.format(totals.sums[0]) + (plan.profile.missing?.length ? " kcal · kısmi hesap" : " kcal · toplam");
   }
   function change(n) {
     if (Number.isSafeInteger(n) && n > 0) {
@@ -185,7 +193,6 @@ function bindPortions(recipe, plan) {
   $("less").onclick = () => change(plan.count - 1);
   $("more").onclick = () => change(plan.count + 1);
   if (plan.profile) {
-    calories.onclick = () => nutrition(recipe.id, plan);
     weights.forEach((input, i) => {
       input.onchange = () => {
         if (input.validity.valid) plan.grams.set(i, input.valueAsNumber / plan.count);
@@ -197,7 +204,7 @@ function bindPortions(recipe, plan) {
   refresh();
 }
 
-function ingredientList(recipe, plan) {
+function ingredientList(recipe, plan, rows) {
   return `<section class="prep">
     <div class="prepHead"><h3>Malzemeler</h3>
       <span role="status" id="prepCount"></span></div>
@@ -208,32 +215,33 @@ function ingredientList(recipe, plan) {
     <div class="prepTrack"><i id="prepBar"></i></div>
     <div class="prepHint"><small class="muted">Hazırladığın malzemeleri işaretle.</small>
       <button type="button" class="plain" id="resetPrep">Sıfırla</button></div>
-    <div class="prepItems">${ingredientDisplayRows(recipe, plan.profile).map(({name}) =>
+    <div class="prepItems">${rows.map(({name}) =>
       `<label><input type="checkbox"><span>${esc(displayCase(name))}</span>
       <strong></strong></label>`).join("")}</div>
     </section>`;
 }
 
-function bindIngredients(recipe) {
+function bindIngredients(recipe, rows) {
   const key = "prep:" + (viewer?.id ?? "guest") + ":" + recipe.id;
   const inputs = [...box.querySelectorAll(".prepItems input[type=checkbox]")];
   const originalVersion = signature({ ing: recipe.ing });
-  const rows = ingredientDisplayRows(recipe, profileFor(recipe));
   const version = rows.length === recipe.ing.length && rows.every(row => !row.grouped)
     ? originalVersion : "split:" + signature({ ing: rows.map(row => [row.source, row.name]) });
   try {
     const saved = JSON.parse(localStorage.getItem(key));
-    if (saved?.version === version)
-      inputs.forEach((input, i) => input.checked = saved.checked.includes(i));
-    else if (saved?.version === originalVersion)
-      inputs.forEach((input, i) => input.checked = saved.checked.includes(rows[i].source));
+    if (saved?.version === version || saved?.version === originalVersion) {
+      const checked = new Set(saved.checked);
+      inputs.forEach((input, i) => {
+        input.checked = checked.has(saved.version === version ? i : rows[i].source);
+      });
+    }
   } catch {}
 
   function update(save) {
     const checked = inputs.flatMap((input, i) => input.checked ? [i] : []);
     const count = checked.length;
     $("prepCount").textContent = count === inputs.length ? "Hepsi hazır" : count + " / " + inputs.length + " hazır";
-    $("prepBar").style.width = 100 * count / inputs.length + "%";
+    $("prepBar").style.width = 100 * count / (inputs.length || 1) + "%";
     $("resetPrep").disabled = count === 0;
     if (!save) return;
     try {

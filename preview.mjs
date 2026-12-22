@@ -45,6 +45,7 @@ db.exec(readFileSync("cloud/005-recipes.sql", "utf8"));
 const host = "127.0.0.1:4388";
 const origin = "http://" + host;
 const files = {
+  "/media/dishes.webp": ["assets/media/dishes.webp", "image/webp"],
   "/media/ramen.jpg": ["assets/media/ramen.jpg", "image/jpeg"],
   "/media/ramen.mp4": ["assets/media/ramen.mp4", "video/mp4"],
   "/": ["index.html", "text/html"],
@@ -56,6 +57,12 @@ const files = {
   "/account.js": ["account.js", "text/javascript"],
   "/app.js": ["app.js", "text/javascript"],
 };
+for (const family of ["fraunces", "manrope", "inter"]) {
+  for (const subset of ["latin", "latin-ext"]) {
+    const path = "/fonts/" + family + "-" + subset + "-wght-normal.woff2";
+    files[path] = ["assets" + path, "font/woff2"];
+  }
+}
 createServer(async (req, res) => {
   try {
     if (req.headers.host !== host) {

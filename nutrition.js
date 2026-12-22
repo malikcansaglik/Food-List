@@ -19,25 +19,16 @@ function incompleteNote(recipe) {
   return `<p class="missingFood">Hesaba katılmayanlar · ${names}. Miktar ve birimi kontrol et.</p>`;
 }
 function calorieButton(recipe) {
-  const profile = profileFor(recipe);
-  return profile.items.length
-    ? btn(profile.missing?.length ? "Kısmi kalori hesabı" : "Kalorilerini Gör", `nutrition(${recipe.id})`, "calBtn")
-    : profile.missing?.length ? btn("Eksik ölçüleri gör", `show(${recipe.id})`, "plain") : "";
+  const label = profileFor(recipe).missing?.length ? "Kısmi kalori hesabı" : "Kalorileri gör";
+  return `<button type="button" class="calBtn primary" aria-controls="nutrition" aria-expanded="false">${label}</button>`;
 }
-function nutrition(id, plan) {
-  const r = find(id);
-  const profile = profileFor(r);
-  if (!profile.items.length) return;
-  plan ??= portionPlan(r);
-  const items = portionItems(plan);
+
+function nutritionPanel(r, {profile}) {
   const salmon = r.ing.some(row => foodsByName.get(foodKey(row[0])) === "175167" && foodKey(row.join(" ")).endsWith("dilim"));
-  const portions = plan.count;
-
-  modal(`<div class="nutrition"><small>Kalori ve besin değerleri</small><h2>${esc(displayCase(r.title))}</h2>
-
- ${incompleteNote(r)}
+  return `<section class="nutrition" id="nutrition" hidden>
+ <h3>Kalori ve besin değerleri</h3>
  <div class="stats" id="stats" aria-live="polite"></div>
- <div class="row portions"><label>Hazırlanan porsiyon<input id="serves" type="number" step="1" min="1" value="${esc(portions)}"></label><label>Yediğim porsiyon<input id="eaten" type="number" step="0.5" min="0" value="1"></label></div>
+ <div class="row portions"><label>Hazırlanan porsiyon<input id="serves" type="number" step="1" min="1" value="1"></label><label>Yediğim porsiyon<input id="eaten" type="number" step="0.5" min="0" value="1"></label></div>
  ${profile.estimated ? "<p>Bazı gram veya besin değerleri Gemini tahminidir.</p>" : ""}
  ${salmon ? "<p>Tahmini hesapta 1 dilim somon 85 g kabul edildi.</p>" : ""}
  <button type="button" id="editGrams" class="plain">Gramları ayarla</button>
@@ -49,23 +40,51 @@ function nutrition(id, plan) {
  </table>
 
  <details id="sourcePanel"><summary>Hesap yöntemi ve kaynaklar</summary><p>${esc(profile.method)}</p><p class="muted" id="portionMethod"></p><div id="sources"></div></details>
- <button type="button" class="plain" id="backRecipe">Tarife dön</button></div>`);
-  const update = () => recalc(calculateNutrition(portionItems(plan)), Boolean(profile.missing?.length));
-  $("serves").oninput = () => {
-    const count = $("serves").valueAsNumber;
-    if (Number.isSafeInteger(count) && count > 0) plan.count = count;
+ </section>`;
+}
+
+// Both panels share the same portion plan and stay mounted when switching.
+function bindNutrition(plan, change) {
+  const toggle = box.querySelector(".calBtn");
+  const label = toggle.textContent;
+  const panel = $("nutrition");
+  const serves = $("serves");
+  const eaten = $("eaten");
+  const partial = Boolean(plan.profile.missing?.length);
+  let totals;
+  function update() {
+    if (!panel.hidden) recalc(totals, partial);
+  }
+  function display(open) {
+    panel.hidden = !open;
+    $("method").hidden = open;
+    toggle.textContent = open ? "Yapılışa dön" : label;
+    toggle.setAttribute("aria-expanded", String(open));
+    const jump = box.querySelector(".jump button:last-child");
+    jump.textContent = open ? "Besin değerleri ↓" : "Yapılışı ↓";
+    jump.onclick = () => (open ? panel : $("method")).scrollIntoView();
+    update();
+  }
+  toggle.onclick = () => display(panel.hidden);
+  serves.oninput = () => {
+    if (serves.validity.valid && Number.isSafeInteger(serves.valueAsNumber)) change(serves.valueAsNumber);
+    else update();
+  };
+  serves.onblur = () => { serves.value = plan.count; update(); };
+  $("editGrams").onclick = () => {
+    display(false);
+    $("weights").open = true;
+    $("weights").querySelector("input").focus();
+  };
+  eaten.oninput = update;
+  $("sourcePanel").ontoggle = event => {
+    if (event.target.isConnected) renderSources(plan.profile.items);
+  };
+  return next => {
+    totals = next;
+    if (serves.valueAsNumber !== plan.count) serves.value = plan.count;
     update();
   };
-  $("serves").onblur = () => { $("serves").value = plan.count; update(); };
-  $("backRecipe").onclick = () => show(id, plan);
-  $("editGrams").onclick = () => {
-    show(id, plan);
-    $("weights").open = true;
-    $("weights").scrollIntoView({ block: "nearest" });
-  };
-  $("eaten").oninput = update;
-  $("sourcePanel").ontoggle = () => renderSources(items);
-  update();
 }
 
 const energyFormat = new Intl.NumberFormat("tr-TR", {

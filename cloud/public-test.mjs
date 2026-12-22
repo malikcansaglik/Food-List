@@ -331,7 +331,7 @@ console.log("API PASS");
 if (process.argv.includes("--ui")) {
   queries.length = 0;
   const { chromium } = createRequire(import.meta.url)("playwright");
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
   try {
     const page = await browser.newPage({
       viewport: { width: 360, height: 780 },
@@ -403,6 +403,15 @@ if (process.argv.includes("--ui")) {
       ["Diğer ölçülere bak", "Dörtte üç adet", "3 adet", "Miktar belirtilmemiş"]);
     assert.equal(await page.locator("#exactMeasures").isVisible(), true);
     assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), ["Lahana · 40 g"]);
+    await click("1. adımı tamamla");
+    await click("Kalorileri gör");
+    assert(await page.locator("#nutrition").isVisible());
+    await page.fill("#serves", "3");
+    assert.equal(await page.inputValue("#people"), "3");
+    await click("Tek kişiliğe dön");
+    assert.equal(await page.inputValue("#serves"), "1");
+    await click("Yapılışa dön");
+    assert.equal(await page.locator(".directions button").getAttribute("aria-pressed"), "true");
     await page.locator(".prepItems input").first().check();
     assert.equal(await page.innerText("#prepCount"), "1 / 4 hazır");
     await click("Porsiyonu artır");

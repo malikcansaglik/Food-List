@@ -72,8 +72,11 @@ function menuRow(label, action, path) {
 
 function profilePanel() {
   const initials = viewer.name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("");
-  const count = recipes.filter(recipe => recipe.authorSlug === viewer.slug).length;
-  const stars = recipes.filter(recipe => recipe.fav).length;
+  let count = 0, stars = 0;
+  for (const recipe of recipes) {
+    if (recipe.authorSlug === viewer.slug) count++;
+    if (recipe.fav) stars++;
+  }
   modal(`<section class="profilePanel">
     <h2>${viewer.admin ? "Yönetici hesabı" : "Hesabım"}</h2>
     <div class="identity"><b aria-hidden="true">${esc(initials.toLocaleUpperCase("tr-TR"))}</b>
