@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
+import { readdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 const accountId =
@@ -90,14 +91,28 @@ function d1Snapshot() {
   return row;
 }
 async function checkLiveFiles() {
-  for (const file of ["app.js", "style.css", "nutrition.js", "recipe-tools.js", "recipe-editor.js", "food.js", "account.js", "index.html"]) {
-    const response = await fetchCheck("https://yemek-listem.malikcan-saglik.workers.dev/" + (file === "index.html" ? "" : file), {
-      cache: "no-store",
-    });
-    if (!response.ok || await response.text() !== readFileSync(file, "utf8"))
-      throw Error("Canlı dosya eşleşmiyor: " + file);
+  const files = [
+    "app.js", "style.css", "nutrition.js", "recipe-tools.js", "recipe-editor.js",
+    "food.js", "account.js", "index.html", "assets/media/dishes.webp",
+    ...readdirSync("assets/fonts").filter(name => name.endsWith(".woff2")).map(name => "assets/fonts/" + name),
+  ];
+  for (const file of files) {
+    const path = file === "index.html" ? "" : file.replace(/^assets\//, "");
+    const expected = readFileSync(file);
+    releaseStage = "Canlı dosya kontrolü: " + file;
+    // Edge locations may briefly serve the previous Worker after deployment.
+    for (const delay of [0, 3000, 7000, 15000]) {
+      if (delay) await wait(delay);
+      const response = await fetchCheck("https://yemek-listem.malikcan-saglik.workers.dev/" + path, {
+        cache: "no-store",
+      });
+      const body = Buffer.from(await response.arrayBuffer());
+      if (response.ok && expected.equals(body)) break;
+      if (delay === 15000) throw Error("Canlı dosya eşleşmiyor: " + file);
+    }
   }
 }
+let releaseStage = "Ön kontroller";
 async function deploy() {
   if (!/^[a-f0-9]{32}$/i.test(accountId))
     throw Error("CLOUDFLARE_ACCOUNT_ID eksik.");
@@ -135,21 +150,27 @@ async function deploy() {
     "--command", "SELECT member_id FROM authors UNION ALL SELECT revision FROM kitchen UNION ALL SELECT revision FROM recipe_trash LIMIT 0"], true));
   if (!schema[0]?.success) throw Error("004-members.sql geçişi eksik.");
   cf(["d1","execute",dbName,"--remote","--json","--command","SELECT request_key FROM recipe_requests UNION ALL SELECT key FROM food_cache LIMIT 0"], true);
+  releaseStage = "Şifreli yedek";
   run(["cloud/require-backup.mjs"]);
+  releaseStage = "Yedek sonrası main, Worker ve D1 kontrolü";
   if (ci) {
     await checkMain();
     await checkWorker(matches[0].uuid);
     if (JSON.stringify(d1Snapshot()) !== JSON.stringify(before))
       throw Error("Yedekleme sırasında D1 kayıtları değişti. Yayın durdu.");
   }
+  releaseStage = "Cloudflare Worker ve statik dosya yüklemesi";
   cf(["deploy", "--config", "wrangler.live.json"]);
   if (ci) {
+    releaseStage = "Yayın sonrası Worker, Gemini ve D1 kontrolü";
     await checkWorker(matches[0].uuid);
     if (JSON.stringify(d1Snapshot()) !== JSON.stringify(before))
       throw Error("Yayın sonrası D1 sayımları farklı. Canlı veriyi değiştirmeden incele.");
+    releaseStage = "Canlı dosyalar ve main kontrolü";
     await checkLiveFiles();
+    releaseStage = "Son main kontrolü";
     await checkMain();
-    console.log("RELEASE PASS: GitHub, D1, Gemini ve canlı dosyalar doğrulandı.");
+    console.log("::notice::RELEASE PASS: GitHub, D1, Gemini ve canlı dosyalar doğrulandı.");
   }
 }
 switch (action) {
@@ -172,8 +193,16 @@ switch (action) {
     ]);
     break;
   case "deploy":
-    if (process.argv[3] === "Yayımla") await deploy();
-    else console.log("Yayın iptal edildi.");
+    if (process.argv[3] !== "Yayımla") {
+      console.log("Yayın iptal edildi.");
+      break;
+    }
+    try {
+      await deploy();
+    } catch (error) {
+      if (ci) console.error("::error::Yayın durdu. Aşama: " + releaseStage);
+      throw error;
+    }
     break;
   default:
     throw Error("Bilinmeyen komut");
