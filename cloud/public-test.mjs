@@ -363,6 +363,17 @@ if (process.argv.includes("--ui")) {
     await page.goto(origin);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).first().click();
+    await page.evaluate(() => {
+      const recipe = {title:"Sebzeli ramen", cat:"Ramen", ing:[["Mantar","3","adet"]]};
+      openBook([{...recipe,id:-11},{...recipe,id:-12,title:"İkinci tarif"}]);
+    });
+    await page.keyboard.press("ArrowRight");
+    await page.locator(".turnFront").waitFor({state:"detached"});
+    assert.equal(await page.innerText(".bookText h3"), "İkinci tarif");
+    await click("Önceki tarif");
+    await page.locator(".turnFront").waitFor({state:"detached"});
+    assert.equal(await page.innerText(".bookText h3"), "Sebzeli ramen");
+    await click("Kapat");
     assert.deepEqual(await page.evaluate(() => [
       displayCase("ton balığı (süzülmüş ve ufalanmış)"), displayCase("iç malzeme"),
       displayCase("ızgara"), displayCase("2 yumurta"), displayCase("USDA"),

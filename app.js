@@ -404,7 +404,9 @@ function recipeSearch(home) {
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-2 4-3.5M14 9c1.5-2 2.5-3 4-3h3m-3-3 3 3-3 3"/></svg>
         <span>Tarif öner</span>
       </button>
-    </div></div></section>`;
+    </div>
+    <button id="bookLaunch" class="plain">Tarif kitabını aç →</button>
+    </div></section>`;
 }
 
 const heartPath = "M12 21 3.5 12a5.5 5.5 0 0 1 8.5-7 5.5 5.5 0 0 1 8.5 7Z";
@@ -524,6 +526,105 @@ function renderCards(container, visible) {
   }
 }
 
+function openBook(list) {
+  if (!list.length) return;
+  modal(`<section class="cookbook" tabindex="-1">
+    <h2>Tarif kitabı</h2>
+    <div class="spread"></div>
+    <div class="bookControls">
+      <button aria-label="Önceki tarif">←</button>
+      <span role="status"></span>
+      <button aria-label="Sonraki tarif">→</button>
+    </div>
+  </section>`);
+  const book = box.querySelector(".cookbook");
+  const spread = book.querySelector(".spread");
+  const [prev, next] = book.querySelectorAll("button");
+  const status = book.querySelector('[role="status"]');
+  let index = 0, turning = false;
+  function draw() {
+    const recipe = list[index];
+    const names = displayIngredients(recipe).slice(0, 5).map(row => displayCase(row.name));
+    spread.innerHTML = `
+      <div class="bookPhoto">${recipePicture(recipe) || "<em>Food List</em>"}</div>
+      <div class="bookText">
+        <small>${esc(displayCase(recipe.cat))}</small>
+        <h3>${esc(displayCase(recipe.title))}</h3>
+        <i>${esc(ownerName(recipe))}</i>
+        <p>${esc(names.join(" · "))}</p>
+        <button class="primary">Tarifi gör →</button>
+      </div>`;
+    spread.querySelector("button").onclick = () => show(recipe.id);
+    status.textContent = (index + 1) + " / " + list.length + " · " + displayCase(recipe.title);
+    prev.disabled = !index;
+    next.disabled = index === list.length - 1;
+  }
+  async function turn(direction) {
+    if (turning || !list[index + direction]) return;
+    const old = [...spread.children];
+    index += direction;
+    if (book.contains(document.activeElement)) book.focus({preventScroll: true});
+    draw();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    turning = true;
+    const single = matchMedia("(max-width: 680px)").matches;
+    // Both sides pivot at the spine. Keep the stationary page under the leaf.
+    const front = single ? document.createElement("div") : old[direction > 0 ? 1 : 0];
+    if (single) {
+      front.className = "singleLeaf";
+      front.append(...old);
+    }
+    front.inert = true;
+    front.classList.add("turnFront");
+    const back = single ? null : spread.children[direction > 0 ? 0 : 1];
+    spread.append(front);
+    const side = direction > 0 ? "right" : "left";
+    front.style[side] = "0";
+    const pivot = direction > 0 ? "left" : "right";
+    front.style.transformOrigin = pivot;
+    const options = {duration: single ? 440 : 340, fill: "both"};
+    const animations = [front.animate([
+      {transform: "rotateY(0)", filter: "brightness(1)"},
+      {transform: "rotateY(" + (-direction * 90) + "deg)", filter: "brightness(.66)"}
+    ], {...options, easing: "ease-in"})];
+    if (back) animations.push(back.animate([
+      {transform: "rotateY(" + direction * 90 + "deg)", filter: "brightness(.66)"},
+      {transform: "rotateY(0)", filter: "brightness(1)"}
+    ], {...options, delay: options.duration, easing: "ease-out"}));
+    await Promise.allSettled(animations.map(animation => animation.finished));
+    front.remove();
+    animations.forEach(animation => animation.cancel());
+    turning = false;
+  }
+  prev.onclick = () => turn(-1);
+  next.onclick = () => turn(1);
+  book.onkeydown = event => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      turn(event.key === "ArrowRight" ? 1 : -1);
+    }
+  };
+  let start, lastWheel = -Infinity;
+  spread.onpointerdown = e => { start = [e.clientX, e.clientY]; };
+  spread.onpointercancel = () => { start = null; };
+  spread.onpointerup = e => {
+    if (!start) return;
+    const dx = e.clientX - start[0], dy = e.clientY - start[1];
+    start = null;
+    if (Math.abs(dx) > Math.max(45, Math.abs(dy))) turn(dx < 0 ? 1 : -1);
+  };
+  spread.onwheel = e => {
+    if (e.ctrlKey || box.scrollHeight > box.clientHeight + 1) return;
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (Math.abs(delta) < 2) return;
+    e.preventDefault();
+    if (e.timeStamp - lastWheel > 350) turn(Math.sign(delta));
+    lastWheel = e.timeStamp;
+  };
+  draw();
+  book.focus();
+}
+
 function cards() {
   const available = new Set();
   const matches = [];
@@ -565,6 +666,8 @@ function cards() {
   }
   const suggest = $("suggest");
   if (suggest) {
+    $("bookLaunch").disabled = !visible.length;
+    $("bookLaunch").onclick = () => openBook(visible);
     suggest.disabled = visible.length === 0;
     suggest.onclick = () => {
       if (visible.length) show(visible[Math.floor(Math.random() * visible.length)].id);
