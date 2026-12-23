@@ -30,3 +30,15 @@ jobs:
         env:
           NODE_PATH: ${{ github.workspace }}/.local/ui/node_modules
           CI: 'true'
+      - name: Compare public version before release
+        if: github.ref == 'refs/heads/fix/release-checks'
+        run: |
+          for file in food.js app.js media/dishes.webp; do
+            local="$file"
+            if [[ "$file" == media/* ]]; then local="assets/$file"; fi
+            if curl -fsS --max-time 20 "https://yemek-listem.malikcan-saglik.workers.dev/$file" -o .local/public-file; then
+              echo "::notice::$file $(sha256sum .local/public-file | cut -c1-16) expected $(sha256sum "$local" | cut -c1-16)"
+            else
+              echo "::warning::$file unavailable"
+            fi
+          done
