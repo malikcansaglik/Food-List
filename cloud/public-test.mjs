@@ -241,6 +241,43 @@ queries.length = 0;
 }
 // Exercise the Worker transport without sending recipes or credentials externally.
 const realFetch = globalThis.fetch;
+{
+  const account = (await (await send({a:"state"})).json()).user.id;
+  const dish = {title:"Domates Çorbası", ingredients:["Domates", "Tuz"]};
+  const request = {a:"generatePhoto", account, data:{...dish, author:"private", photo:"private"}};
+  assert.equal((await send({...request, account:null})).status, 401);
+  assert.equal((await send(request)).status, 503);
+  const before = db.prepare("SELECT * FROM kitchen").all();
+  try {
+    env.GEMINI_API_KEY = "test-only";
+    let sent;
+    globalThis.fetch = async (url, options) => {
+      sent = {url, ...JSON.parse(options.body)};
+      return Response.json({candidates:[{finishReason:"STOP",content:{parts:[
+        {inlineData:{mimeType:"image/webp", data:"YWJj"}}
+      ]}}]});
+    };
+    assert.equal((await send({...request, data:{...dish,ingredients:[]}})).status, 400);
+    assert.equal((await send({...request, id:999999, revision:1})).status, 409);
+    assert.equal((await (await send(request)).json()).photo, "data:image/webp;base64,YWJj");
+    assert.match(sent.url, /gemini-2.5-flash-image:generateContent$/);
+    assert.equal(sent.generationConfig.imageConfig.aspectRatio, "1:1");
+    const prompt = sent.contents[0].parts[0].text;
+    assert.ok(prompt.includes("No close-up") && prompt.endsWith(JSON.stringify(dish)) && !prompt.includes("private"));
+    globalThis.fetch = async () => Response.json({candidates:[]});
+    assert.equal((await send(request)).status, 502);
+    globalThis.fetch = async () => new Response(null, {status:429});
+    assert.equal((await send(request)).status, 502);
+    assert.equal((await send(request)).status, 429);
+    assert.deepEqual(db.prepare("SELECT * FROM kitchen").all(), before);
+    db.prepare("DELETE FROM auth_limits WHERE bucket=?").run("dish-photo:" + account);
+    db.prepare("UPDATE auth_limits SET attempts=20 WHERE bucket LIKE 'dish-day:%'").run();
+    assert.equal((await send(request)).status, 429);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete env.GEMINI_API_KEY;
+  }
+}
 let calls = 0;
 try {
   env.GEMINI_API_KEY = "test-only";
@@ -343,9 +380,18 @@ if (process.argv.includes("--ui")) {
       name: "__Host-food", value: cookie.split("=")[1], url: origin,
       secure: true, httpOnly: true, sameSite: "Lax",
     }]);
+    let imageCalls = 0;
     await page.route("**/*", async (route) => {
       const request = route.request();
       if (new URL(request.url()).origin !== origin) return route.abort();
+      const path = new URL(request.url()).pathname;
+      if (/^\/(media|fonts)\/[\w-]+\.(woff2|webp)$/.test(path))
+        return route.fulfill({path:"assets" + path});
+      if (request.method() === "POST" && request.postDataJSON().a === "generatePhoto") {
+        if (imageCalls++) return route.fulfill({status:502, json:{error:"Görsel üretilemedi."}});
+        const sample = readFileSync("assets/media/plates-0.webp").toString("base64");
+        return route.fulfill({json:{photo:"data:image/webp;base64," + sample}});
+      }
       const response =
         request.method() === "POST"
           ? await worker.fetch(new Request(origin, {
@@ -361,8 +407,39 @@ if (process.argv.includes("--ui")) {
       });
     });
     await page.goto(origin);
+    await page.waitForSelector("#cards");
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).first().click();
+    await page.evaluate(() => {
+      const titles = ["Narlı Roka Salatası", "Limon Soslu Levrek", "Parmesanlı Bebek Patates", "Kremalı Domates Çorbası", "Tavuklu ve Sebzeli Ramen"];
+      const cats = ["Salata", "Balık", "Garnitür", "Çorba", "Ramen", "Makarna", "Tavuk", "Et", "Sos"];
+      recipes = [...dishSlots.keys()].map((id, i) => ({
+        id: i+1, title: titles[i] || "Çok uzun bir tarif adı ile Türkçe karakterler ğüşİı",
+        cat: cats[i % cats.length], source:{id, rows:[0]}, authorSlug:"test", serv:"2",
+        author:"Test Yazarı", ing:[["Domates", "2", "adet"]], steps:["Hazırla."], fav:false,
+      }));
+      recipes.reverse();
+      cards();
+    });
+    assert.equal(await page.locator(".cardPhoto .dish").count(), 15);
+    assert.equal(await page.locator(".recipeLink").first().innerText(), "Narlı Roka Salatası");
+    for (const width of [1440, 360]) {
+      await page.setViewportSize({width, height:900});
+      for (const shade of ["dark", "light"]) {
+        await page.evaluate(async shade => {
+          document.documentElement.dataset.shade = shade;
+          await document.fonts.ready;
+        }, shade);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+          [...document.querySelectorAll(".cardPhoto .dish")].every(el => Math.abs(el.offsetWidth - el.offsetHeight) <= 1)));
+        if (process.env.EDITION_SHOTS) await page.screenshot({path:".local/edition-" + width + shade + ".jpg"});
+      }
+      await click("Liste görünümü");
+      assert.equal(await page.locator(".collection article").count(), 15);
+      await click("Galeri görünümü");
+    }
+    await page.setViewportSize({width:360,height:780});
+    await page.evaluate(() => { recipes = [...recipeIndex.values()]; cards(); });
     await page.evaluate(() => {
       const recipe = {title:"Sebzeli ramen", cat:"Ramen", ing:[["Mantar","3","adet"]]};
       openBook([{...recipe,id:-11},{...recipe,id:-12,title:"İkinci tarif"}]);
@@ -432,11 +509,29 @@ if (process.argv.includes("--ui")) {
       ["1 avuç", "Yaklaşık üçte iki adet", "3 adet", "Miktar belirtilmemiş"]);
     assert.equal(await page.locator("#exactMeasures").isVisible(), false);
     assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), []);
-    await click("1. adımı tamamla");
+    const summary = await page.innerText("#servingSummary");
+    await click("Gramları göster");
+    assert.deepEqual(await page.locator(".prepItems strong").allTextContents(),
+      ["40 g", "40 g", "50 g", "Miktar belirtilmemiş"]);
+    await click("Ev ölçülerini göster");
+    await click("Adım adım izle");
+    assert.equal(await page.innerText(".guide p"), "Karıştır.");
+    await click("Tamamla ✓");
+    assert.equal(await page.innerText(".guide p"), "Afiyet olsun!");
+    await page.locator(".guide footer .primary").click();
+    await page.locator(".guide").waitFor({state:"detached"});
+    assert.equal(await page.innerText("#stepCount"), "1 / 1 adım");
+    if (process.env.EDITION_SHOTS) {
+      await page.setViewportSize({width:1440,height:1000});
+      await page.evaluate(() => box.scrollTop=0);
+      await page.screenshot({path:".local/edition-detail.jpg"});
+      await page.setViewportSize({width:360,height:780});
+    }
     await click("Kalorileri gör");
     assert(await page.locator("#nutrition").isVisible());
     await page.fill("#serves", "3");
     assert.equal(await page.inputValue("#people"), "3");
+    assert.equal(await page.innerText("#servingSummary"), summary);
     await click("Tek kişiliğe dön");
     assert.equal(await page.inputValue("#serves"), "1");
     await click("Yapılışa dön");
@@ -447,6 +542,11 @@ if (process.argv.includes("--ui")) {
     assert.equal(await page.locator(".prepItems input:checked").count(), 1);
     assert.deepEqual(await page.locator("#exactMeasures li").allTextContents(), []);
     assert.equal(await page.locator(".prepItems strong").first().textContent(), "2 avuç");
+    await click("Kapat");
+    await page.evaluate(() => show(-98));
+    assert.equal(await page.innerText("#stepCount"), "1 / 1 adım");
+    await click("1. adımı tamamla");
+    assert.equal(await page.innerText("#stepCount"), "0 / 1 adım");
     await click("Kapat");
     await page.evaluate(() => {recipeIndex.delete(-98); localStorage.removeItem("prep:" + viewer.id + ":-98");});
     assert.deepEqual(await page.evaluate(() => [
@@ -547,6 +647,17 @@ if (process.argv.includes("--ui")) {
     await page.fill(".item input:nth-child(3)", "");
     await fill("steps", "Hazırla");
     await page.fill(".item input:first-child", "Su");
+    await click("Gemini ile görsel üret");
+    await page.waitForSelector("#preview img");
+    const preview = await page.evaluate(() => photo);
+    assert.ok(preview.startsWith("data:image/webp;") && preview.length <= 1333400);
+    await click("Gemini ile görsel üret");
+    await page.waitForSelector("#warning:not(:empty)");
+    assert.equal(await page.evaluate(() => photo), preview);
+    await click("Öneriyi geri al");
+    assert.equal(await page.evaluate(() => photo), "");
+    await click("Fotoğrafı kaldır");
+    assert.equal(await page.locator("#preview img").count(), 0);
     assert(
       await page
         .locator("dialog")
@@ -582,7 +693,7 @@ if (process.argv.includes("--ui")) {
         const other = portionPlan(recipe).count;
         viewer = null;
         const guest = portionPlan(recipe);
-        return [own, other, guest.count, portionPanel(guest).includes("savePortions")];
+        return [own, other, guest.count, portionSettings(guest).includes("savePortions")];
       } finally {
         viewer = account;
       }

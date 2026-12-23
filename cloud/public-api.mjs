@@ -236,7 +236,7 @@ async function saveRecipe(db, id, recipe, choice, revision, keepPhoto, requestKe
   } };
 }
 
-async function handleRecipe(db, user, apiKey, { requestId, compact, a, id = 0, data, delta, favorite, revision = null, token, light }) {
+async function handleRecipe(db, user, apiKey, imageModel, { requestId, compact, a, id = 0, data, delta, favorite, revision = null, token, light }) {
   if (a === "state") return listRecipes(db, user, light === true, compact === true);
   if (a === "steps") {
     if (!Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return error("Geçersiz tarif.", 400);
@@ -258,10 +258,10 @@ async function handleRecipe(db, user, apiKey, { requestId, compact, a, id = 0, d
   }
   if (revision !== null && (!Number.isSafeInteger(revision) || revision < 1))
     return error("Geçersiz tarif sürümü.", 400);
-  if (!Number.isSafeInteger(id) || id < 0 || (!id && a !== "save"))
+  if (!Number.isSafeInteger(id) || id < 0 || (!id && a !== "save" && a !== "generatePhoto"))
     return error("Geçersiz tarif numarası.", 400);
   let previous;
-  if (id && a === "save") {
+  if (id && (a === "save" || a === "generatePhoto")) {
     if (!user.admin && !revision) return error("Sayfayı yenile.", 409);
     const current = await db.prepare(
       "SELECT a.member_id, json_remove(k.data,'$.photo') AS recipe FROM kitchen k " +
@@ -280,6 +280,8 @@ async function handleRecipe(db, user, apiKey, { requestId, compact, a, id = 0, d
     if (!owner) return error("Kayıt değişti veya bulunamadı.", 409);
     if (owner.member_id !== user.id) return error("Yalnızca kendi tarifini değiştirebilirsin.", 403);
   }
+  if (a === "generatePhoto")
+    return generateDishPhoto(db, user, apiKey, imageModel, data);
   let change;
   switch (a) {
     case "save": {
@@ -428,6 +430,8 @@ export default {
       if (input.a !== "state" && Object.hasOwn(input, "account") &&
           input.account !== (user?.id ?? null))
         return error("Oturum değişti. Sayfayı yenileyip hesabını kontrol et.", 401);
+      if (input.a === "generatePhoto" && (!user || user.id !== input.account))
+        return error("Görsel üretmek için giriş yap.", 401);
       if (input.a === "changePassword") {
         if (!user || user.id !== input.account) return error("Tekrar giriş yap.", 401);
         return await authenticate(request, env, input, user);
@@ -445,7 +449,7 @@ export default {
         await env.DB.prepare(sql).bind(value, user.id).run();
         return json({ ok: true });
       }
-      return await handleRecipe(env.DB, user, env.GEMINI_API_KEY, input);
+      return await handleRecipe(env.DB, user, env.GEMINI_API_KEY, env.GEMINI_IMAGE_MODEL, input);
     } catch {
       return error("İşlem tamamlanamadı. Lütfen tekrar dene.", 500);
     }

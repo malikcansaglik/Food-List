@@ -76,7 +76,7 @@ function applyResponse(result) {
 
 async function requestRecipes(action, payload) {
   const response = await fetch("/", {
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(action === "generatePhoto" ? 70000 : 25000),
     method: "POST",
     headers: { "X-Listem": "1", "Content-Type": "application/json" },
     body: JSON.stringify({ a: action, delta: true, light: true, compact: action === "state", account: viewer?.id ?? null, ...payload }),
@@ -390,23 +390,39 @@ window.addEventListener("popstate", () => {
 });
 let renderedPath = location.pathname;
 
-function recipeSearch(home) {
-  const input = `<input class="search" type="search" aria-label="Tarif, malzeme veya tarif sahibi ara"
-    placeholder="${home ? "Tarif, malzeme ara" : "Tarif, malzeme veya tarif sahibi ara"}"
-    oninput="query=this.value.trim();cards()">`;
-  if (!home) return input;
-  return `<section class="hero"><div>
-    <h1>Bugün ne pişirsek?</h1>
-    <div class="heroSearch" role="search">
+let listView = false;
+try { listView = localStorage.getItem("food-layout") === "list"; } catch {}
+
+function setLayout(list, remember = true) {
+  listView = list;
+  $("cards").classList.toggle("collection", list);
+  $("cards").classList.toggle("grid", !list);
+  $("galleryView").setAttribute("aria-pressed", String(!list));
+  $("listView").setAttribute("aria-pressed", String(list));
+  if (!remember) return;
+  try { localStorage.setItem("food-layout", list ? "list" : "grid"); } catch {}
+}
+
+function catalogToolbar(title, home) {
+  const tool = (id, label, path) => `<button type="button" id="${id}" aria-label="${label}" title="${label}">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg></button>`;
+  return `<div class="catalogTitle">
+    <h1>${esc(title)} <sup id="count" aria-live="polite"></sup></h1>
+    <label role="search">
       <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-      ${input}
-      <button type="button" id="suggest" aria-label="Rastgele tarif öner" title="Rastgele tarif öner">
-        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-2 4-3.5M14 9c1.5-2 2.5-3 4-3h3m-3-3 3 3-3 3"/></svg>
-        <span>Tarif öner</span>
-      </button>
+      <input class="search" type="search" aria-label="Tarif, malzeme veya tarif sahibi ara"
+        placeholder="Tarif veya malzeme ara…" oninput="query=this.value.trim();cards()">
+    </label>
+  </div>
+  <div class="catalogBar">
+    <div class="tags" id="filters"></div>
+    <div class="catalogTools">
+      ${home ? tool("suggest", "Rastgele tarif öner", "M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-2 4-3.5M14 9c1.5-2 2.5-3 4-3h3m-3-3 3 3-3 3") +
+        tool("bookLaunch", "Tarif kitabını aç", navIcons.Tariflerim) : ""}
+      ${tool("galleryView", "Galeri görünümü", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z")}
+      ${tool("listView", "Liste görünümü", "M2 5h20M2 12h20M2 19h20")}
     </div>
-    <button id="bookLaunch" class="plain">Tarif kitabını aç →</button>
-    </div></section>`;
+  </div>`;
 }
 
 const heartPath = "M12 21 3.5 12a5.5 5.5 0 0 1 8.5-7 5.5 5.5 0 0 1 8.5 7Z";
@@ -440,9 +456,13 @@ function renderPage(n, label) {
   paint();
   $("nav").querySelector(".active")?.setAttribute("aria-current", "page");
 
-  root.innerHTML =
-    (n === "Tüm Tarifler" ? recipeSearch(true) : "") +
-    `<button id="refreshList" type="button" hidden onclick="location.reload()">Değişiklikler var · Sayfayı yenile</button><div class="tags" id="filters"></div><div class="row between"><h2>${activeAuthor ? esc(label) + " · Tarifler" : n} <span class="muted" id="count" aria-live="polite"></span></h2>${n === "Tüm Tarifler" ? "" : recipeSearch(false)}</div><div id="cards" class="${n === "Tüm Tarifler" ? "grid" : "collection"}"></div>`;
+  const home = n === "Tüm Tarifler";
+  root.innerHTML = `<button id="refreshList" type="button" hidden onclick="location.reload()">Değişiklikler var · Sayfayı yenile</button>` +
+    catalogToolbar(activeAuthor ? label + " · Tarifler" : home ? "Tarifler" : n, home) +
+    '<div id="cards"></div>';
+  $("galleryView").onclick = () => setLayout(false);
+  $("listView").onclick = () => setLayout(true);
+  setLayout(listView, false);
   cards();
 }
 const categories = [
@@ -461,28 +481,31 @@ const categories = [
   "Garnitür",
   "Sos",
 ];
-// Row-major positions in dishes.webp, tied to ingredient signatures, not recipe IDs.
+// Ingredient signatures in reading order on the four 2 × 2 photo sheets.
 const dishSlots = new Map([
-  2704483403, 1096192158, 1727506741, 1494413355, 1392081258,
-  2341146825, 3902125067, 701583294, 2276887176, 1282297174,
-  2912978434, 733113244, 4236759574, 2502830427, 3655569386,
+  1727506741, 1494413355, 2341146825, 1096192158,
+  2704483403, 1392081258, 2276887176, 3902125067,
+  701583294, 1282297174, 733113244, 3655569386,
+  4236759574, 2502830427, 2912978434,
 ].map((key, i) => [key, i]));
-const categorySlots = new Map(Object.entries({
-  Ramen: 0, Noodle: 0, Çorba: 1, Salata: 2, Balık: 3, Ravioli: 4,
-  Garnitür: 5, Tavuk: 6, Risoni: 7, Sos: 10, Böbrek: 11, Ciğer: 13, Et: 11, Makarna: 14,
-}));
+
 function dishPicture(slot) {
   if (slot == null) return "";
-  return `<span aria-hidden="true" class="dish" style="--position:${slot % 5 * 25}% ${Math.floor(slot / 5) * 50}%"></span>`;
+  const sheet = Math.floor(slot / 4);
+  const position = (slot % 2 * 100) + "% " + (Math.floor(slot / 2) % 2 * 100) + "%";
+  return `<span aria-hidden="true" class="dish" style="background-image:url('/media/plates-${sheet}.webp');background-position:${position}"></span>`;
+}
+const slotCache = new WeakMap();
+function dishSlot(recipe) {
+  if (!slotCache.has(recipe)) slotCache.set(recipe, dishSlots.get(curatedSource(recipe)?.id));
+  return slotCache.get(recipe);
 }
 function recipePicture(recipe) {
-  return pic(recipe.photo) || dishPicture(dishSlots.get(curatedSource(recipe)?.id));
+  return pic(recipe.photo) || dishPicture(dishSlot(recipe));
 }
 function filterChip(x) {
   const selected = x === cat;
-  const image = dishPicture(categorySlots.get(displayCase(x))) ||
-    `<span aria-hidden="true" class="categoryMark">${esc(x ? Array.from(x)[0] : "▦")}</span>`;
-  return `<button type="button" class="${selected ? "active" : ""}" aria-pressed="${selected}" data-category="${esc(x)}">${image}${esc(displayCase(x || "Tümü"))}</button>`;
+  return `<button type="button" class="${selected ? "active" : ""}" aria-pressed="${selected}" data-category="${esc(x)}">${esc(displayCase(x || "Tümü"))}</button>`;
 }
 function ownerName(recipe) {
   return recipe.author?.trim() || "Malikcan Sağlık";
@@ -625,6 +648,17 @@ function openBook(list) {
   book.focus();
 }
 
+function orderGallery(items) {
+  // Keep new recipes in their positions while arranging the original collection.
+  const originals = [];
+  for (const [index, recipe] of items.entries()) {
+    const slot = dishSlot(recipe);
+    if (slot != null) originals.push({index, slot, recipe});
+  }
+  const sorted = originals.slice().sort((a, b) => a.slot - b.slot);
+  originals.forEach(({index}, i) => items[index] = sorted[i].recipe);
+}
+
 function cards() {
   const available = new Set();
   const matches = [];
@@ -644,6 +678,7 @@ function cards() {
   }
   const cats = ["", ...available];
   if (!available.has(cat)) cat = "";
+  if (page === "Tüm Tarifler" && !cat && !query) orderGallery(matches);
   const visible = cat ? matches.filter(recipe => recipe.cat === cat) : matches;
   const filters = $("filters");
   const filterKey = JSON.stringify(cats);
@@ -674,6 +709,7 @@ function cards() {
     };
   }
   $("count").textContent = visible.length;
+  $("cards").classList.toggle("mosaic", visible.length >= 5 && !cat && !query && (visible[0].photo || dishSlot(visible[0]) != null));
   if (visible.length) return renderCards($("cards"), visible);
   $("cards").innerHTML =
     (!query && !cat && page === "Tariflerim" ? `<div class="panel">Henüz tarif eklemedin. ${btn("İlk tarifini ekle", "edit()", "primary")}</div>` : "") ||
@@ -689,7 +725,7 @@ function pic(x) {
     : "";
 }
 function card(recipe) {
-  const { id, title, fav, steps } = recipe;
+  const { id, title, fav } = recipe;
   const image = recipePicture(recipe);
   return `<article><div class="cardHeading">
     <a class="cardPhoto" tabindex="-1" aria-hidden="true" href="/tarif/${id}">${image || '<span class="placeholder">Food List</span>'}</a>
@@ -697,9 +733,9 @@ function card(recipe) {
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="${heartPath}"/></svg>
     </button>
     <h3><a class="recipeLink" href="/tarif/${id}">${esc(displayCase(title))}</a></h3></div>
-    ${byline(recipe)}
-    <span class="muted cardmeta">${displayIngredients(recipe).length} malzeme · ${steps?.length ?? recipe.stepCount} adım</span>
+    <span class="muted cardmeta">${esc(displayCase(recipe.cat))}${recipe.serv ? " · " + esc(recipe.serv) + " kişilik" : ""}</span>
     <div class="foot row">
+      ${byline(recipe)}
       ${btn("Tarifi gör →", `show(${id})`)}
     </div>
   </article>`;
@@ -763,51 +799,119 @@ function show(id, plan) {
   const rows = displayIngredients(recipe);
   modal(`
     <section class="recipeSheet" id="detail-${id}">
-      ${picture ? `<div class="cover">${picture}</div>` : ""}
       <div class="intro">
+        <small class="categoryLabel">${esc(displayCase(recipe.cat))}</small>
         <h2>${esc(displayCase(title))}</h2>
         ${byline(recipe)}
         <div class="row recipeActions">
+          ${steps.length ? '<button type="button" id="cook" class="primary">Adım adım izle</button>' : ""}
           ${plan.profile ? calorieButton(recipe) : ""}
           ${recipeVideo(id)}
           <button type="button" id="detailFavorite" aria-pressed="${fav}" onclick="react(${id})">${fav ? "★ Favoride" : "☆ Favori"}</button>
           ${recipe.canEdit ? btn("Düzenle", `edit(${id})`) + btn("Sil", `deleteRecipe(${id})`, "danger") : ""}
         </div>
+        ${picture ? `<div class="cover">${picture}</div>` : ""}
+        ${plan.profile ? '<div id="servingSummary"></div>' : ""}
       </div>
-      <div class="jump">
-        ${btn("Malzemeler ↓", "$('prepCount').closest('section').scrollIntoView()")}
-        ${btn("Yapılışı ↓", "$('method').scrollIntoView()")}
-      </div>
-      ${ingredientList(recipe, plan, rows)}
-      <section id="method">
-        <div class="row"><h3>Yapılışı</h3>
-          <button type="button" aria-label="Metni küçült">A−</button>
-          <button type="button" aria-label="Metni büyüt">A+</button>
+      <div class="recipeBody">
+        <div class="jump">
+          ${btn("Malzemeler ↓", "$('prepCount').closest('section').scrollIntoView()")}
+          ${btn("Yapılışı ↓", "$('method').scrollIntoView()")}
         </div>
-        <ol class="directions">${steps.map((step, i) => `<li><button type="button" aria-label="${i+1}. adımı tamamla" aria-pressed="false"></button><span>${esc(displayCase(step))}</span></li>`).join("")}</ol>
-      </section>
-      ${plan.profile ? nutritionPanel(recipe, plan) : ""}
+        ${ingredientList(recipe, plan, rows)}
+        <section id="method">
+          <div class="row"><h3>Yapılışı</h3><small id="stepCount" role="status"></small>
+            <button type="button" aria-label="Metni küçült">A−</button>
+            <button type="button" aria-label="Metni büyüt">A+</button>
+          </div>
+          <ol class="directions">${steps.map((step, i) => `<li><button type="button" aria-label="${i+1}. adımı tamamla" aria-pressed="false"></button><span>${esc(displayCase(step))}</span></li>`).join("")}</ol>
+        </section>
+        ${plan.profile ? nutritionPanel(recipe, plan) : ""}
+      </div>
     </section>`);
   bindIngredients(recipe, rows);
-  bindDirections();
+  bindDirections(recipe);
   bindPortions(recipe, plan, rows);
 }
 
-function bindDirections() {
+function bindDirections(recipe) {
   const list = box.querySelector(".directions");
   const sizes = $("method").querySelectorAll(".row button");
-  let size = 17;
+  let size = 19;
   sizes.forEach((button, i) => button.onclick = () => {
     size += i ? 2 : -2;
     list.style.fontSize = size + "px";
     sizes[0].disabled = size <= 15;
     sizes[1].disabled = size >= 25;
   });
+  const key = ["steps", viewer?.id ?? "guest", recipe.id, recipe.revision].join(":");
+  const buttons = [...list.querySelectorAll("button")];
+  let done = new Set();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    if (Array.isArray(saved)) done = new Set(saved.filter(i => Number.isInteger(i) && buttons[i]));
+  } catch {}
+  const cook = $("cook");
+  if (cook) cook.onclick = () => openGuide(list);
+  function updateSteps() {
+    buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(done.has(i))));
+    if (cook) cook.textContent = done.size === 0 ? "Adım adım izle" :
+      done.size === buttons.length ? "Adımları gör" : "Devam et · " + done.size + "/" + buttons.length;
+    $("stepCount").textContent = done.size + " / " + buttons.length + " adım";
+  }
+  updateSteps();
   list.onclick = event => {
     const button = event.target.closest("button");
     if (!button) return;
-    button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+    const index = buttons.indexOf(button);
+    if (done.has(index)) done.delete(index);
+    else done.add(index);
+    updateSteps();
+    try { sessionStorage.setItem(key, JSON.stringify([...done])); } catch {}
   };
+}
+
+function openGuide(list) {
+  const steps = [...list.querySelectorAll("li")];
+  const pending = row => row.querySelector("button").getAttribute("aria-pressed") === "false";
+  let index = Math.max(0, steps.findIndex(pending));
+  const guide = document.createElement("dialog");
+  guide.className = "guide";
+  guide.setAttribute("aria-label", "Adım adım yapılışı");
+  guide.innerHTML = `
+    <button type="button" class="plain" aria-label="Adım görünümünü kapat">×</button>
+    <div aria-live="polite"><small></small><p></p></div>
+    <details><summary>Malzemeler · ${esc($("people").value)} kişilik</summary><ul></ul></details>
+    <footer><button type="button">← Önceki</button><button type="button" class="primary"></button></footer>`;
+  const [close, previous, next] = guide.querySelectorAll("button");
+  const ingredients = guide.querySelector("ul");
+  for (const row of box.querySelectorAll(".prepItems label")) {
+    const item = document.createElement("li");
+    item.textContent = [row.querySelector("span").textContent, row.querySelector("strong").textContent].filter(Boolean).join(" · ");
+    ingredients.append(item);
+  }
+  function render() {
+    const current = steps[index];
+    guide.querySelector("small").textContent = current ? `${index + 1}. adım / ${steps.length}` : "Tamamlandı";
+    guide.querySelector("p").textContent = current ? current.querySelector("span").textContent : "Afiyet olsun!";
+    previous.disabled = index === 0;
+    next.textContent = !current ? "Tarife dön" : index === steps.length - 1 ? "Tamamla ✓" : "Sonraki adım →";
+    guide.scrollTop = 0;
+  }
+  close.onclick = () => guide.close();
+  previous.onclick = () => { index--; render(); };
+  next.onclick = () => {
+    if (!steps[index]) return guide.close();
+    if (pending(steps[index])) steps[index].querySelector("button").click();
+    index++;
+    if (index === steps.length && steps.some(pending)) index = steps.findIndex(pending);
+    render();
+  };
+  guide.onclose = () => guide.remove();
+  box.append(guide);
+  render();
+  guide.showModal();
+  next.focus({preventScroll:true});
 }
 
 function deleteRecipe(id) {

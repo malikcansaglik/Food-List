@@ -16,9 +16,71 @@ const upload = () =>
     'accept="image/jpeg,image/png,image/webp" onchange="readPhoto(this)"',
   ) +
   `<div id="preview">${pic(photo)}</div>` +
-  btn("Fotoğrafı kaldır", `clearPhoto()`, "plain");
+  `<div class="row"><button type="button" id="createDishImage" onclick="generatePhoto(this)">Gemini ile görsel üret</button>
+    <button type="button" class="plain" id="undoDishImage" hidden>Öneriyi geri al</button>
+    <button type="button" class="plain" id="removeDishImage" onclick="clearPhoto()">Fotoğrafı kaldır</button></div>
+    <small>Görsel üretmek için tarif adı ve malzeme adları Google’a gönderilir. Görsel üretimi ücretli olabilir. Fotoğraf tarifi kaydettiğinde değişir.</small>`;
+function photoInputs() {
+  return { title: box.querySelector('[name="title"]').value.trim(),
+    ingredients: rows().map(([name]) => name).filter(Boolean) };
+}
+
+async function generatePhoto(button) {
+  const form = button.form;
+  const file = form.querySelector("input[type=file]");
+  if (file.disabled || form.querySelector("button.primary").disabled) return;
+  if ($("ingredientText").value.trim()) importIngredients();
+  const data = photoInputs();
+  if (!data.title || !data.ingredients.length)
+    return note("Önce tarif adını ve malzemeleri gir.");
+  const undo = $("undoDishImage");
+  const controls = [button, file, undo, $("removeDishImage"), form.querySelector("button.primary")];
+  controls.forEach(el => el.disabled = true);
+  $("warning").textContent = "";
+  button.textContent = "Görsel hazırlanıyor…";
+  try {
+    const result = await requestRecipes("generatePhoto", {
+      id: editing, revision: find(editing)?.revision, data,
+    });
+    if (!form.isConnected || !box.open) return;
+    const image = new Image();
+    image.src = result.photo;
+    await image.decode();
+    if (image.naturalWidth !== image.naturalHeight)
+      throw Error("Görsel kare formatında gelmedi. Yeniden deneyebilirsin.");
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = Math.min(1024, image.naturalWidth);
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    const encoded = canvas.toDataURL("image/webp", 0.89);
+    if (!encoded.startsWith("data:image/") || encoded.length > 1333358)
+      throw Error("Görsel kaydedilemeyecek kadar büyük.");
+    if (!form.isConnected || !box.open) return;
+    if ($("ingredientText").value.trim() || JSON.stringify(data) !== JSON.stringify(photoInputs()))
+      return note("Tarif değiştiği için eski görsel önerisi kullanılmadı.");
+    const previous = photo;
+    undo.hidden = false;
+    undo.onclick = () => {
+      photo = previous;
+      $("preview").innerHTML = pic(photo);
+      undo.hidden = true;
+      $("warning").textContent = "";
+    };
+    photo = encoded;
+    file.value = "";
+    $("preview").innerHTML = pic(photo);
+    form.dataset.dirty = "true";
+  } catch (e) {
+    if (form.isConnected && box.open) note(e.name === "Error" ? e.message : "Görsel hazırlanamadı. Fotoğrafın korundu.");
+  } finally {
+    button.textContent = "Gemini ile görsel üret";
+    controls.forEach(el => el.disabled = false);
+  }
+}
+
 function clearPhoto() {
+  $("undoDishImage").hidden = true;
   photo = "";
+  box.querySelector("form").dataset.dirty = "true";
   box.querySelector("input[type=file]").value = "";
   $("preview").replaceChildren();
 }
@@ -34,6 +96,7 @@ function readPhoto(input) {
     return note("En fazla 1 MB boyutunda JPEG, PNG veya WebP fotoğraf seç.");
   }
   const submit = input.form.querySelector("button.primary");
+  $("undoDishImage").hidden = true;
   const reader = new FileReader();
   submit.disabled = true;
   input.disabled = true;
@@ -206,12 +269,13 @@ function edit(id = 0) {
             !viewer.admin ? "readonly" : 'required maxlength="80" list="authorNames" oninput="updateAuthorChoices()" placeholder="Adınız ve soyadınız"',
           ) +
           `<datalist id="authorNames">${[...new Set(recipes.map(ownerName))].map(name => `<option value="${esc(name)}"></option>`).join("")}</datalist><label hidden>Tarif sahibi · örnek tarif<select id="authorChoice" name="authorChoice"></select></label>` +
-          `<div class="row">${field("cat", "Kategori", r.cat || cat, "text", 'required list="cats"')}${field("serv", "Porsiyon", id ? (r.serv || profileFor(r)?.servings || "") : "1", "number", 'min="1"')}</div><datalist id="cats">${[...new Set([...categories, ...recipes.map((x) => x.cat), "Kahvaltı", "Ara öğün", "Tatlı", "Ana yemek"])].map((x) => `<option>${esc(x)}</option>`).join("")}</datalist>${upload()}<h3>Malzemeler</h3>
+          `<div class="row">${field("cat", "Kategori", r.cat || cat, "text", 'required list="cats"')}${field("serv", "Porsiyon", id ? (r.serv || profileFor(r)?.servings || "") : "1", "number", 'min="1"')}</div><datalist id="cats">${[...new Set([...categories, ...recipes.map((x) => x.cat), "Kahvaltı", "Ara öğün", "Tatlı", "Ana yemek"])].map((x) => `<option>${esc(x)}</option>`).join("")}</datalist><h3>Malzemeler</h3>
           <details><summary>Toplu malzeme ekle</summary>
           <label>Her satıra bir malzeme yaz<textarea id="ingredientText" placeholder="2 adet yumurta&#10;1 yemek kaşığı zeytinyağı"></textarea></label>
           <button type="button" id="bulkAdd" onclick="importIngredients()">Listeye ekle</button></details>
           <div id="items">${(r.ing || [[]]).map((x) => row(x)).join("")}</div><button type="button" id="addRow" onclick="$('items').insertAdjacentHTML('beforeend',row())">+ Malzeme</button><label>Hazırlanış<textarea required name="steps">${esc(r.steps?.join("\n"))}</textarea></label>
           <ol id="stepPreview" hidden></ol>
+          ${upload()}
           ${id && profileFor(r).missing?.length ? '<label><input type="checkbox" id="retryFood"> Kaydederken eksik besinleri tekrar hesapla</label>' : ""}
           <small>Gemini etkinse başlık, malzemeler ve hazırlanış metni dil düzenlemesi ve besin tahmini için Google’a gönderilir.</small>`,
       ),

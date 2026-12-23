@@ -84,6 +84,10 @@ try {
   assert.equal(member.recipes[0].fav, false);
   await post({a:"delete",id:photoId,revision:2},403);
   await post({a:"save",id:photoId,revision:2,data},403);
+  const generate = {a:"generatePhoto",account:member.user.id, data:{title:"Çorba", ingredients:["Su"]}};
+  await post({...generate, id:photoId, revision:2},403);
+  await post({...generate, account:null},401);
+  await post(generate,503);
   const requestId = crypto.randomUUID();
   const mine = await post({a:"save",requestId,data:{...data,author:"Someone else",authorChoice:"+"}});
   assert.equal(mine.recipe.authorSlug,member.user.slug);

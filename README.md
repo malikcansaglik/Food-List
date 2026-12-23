@@ -24,6 +24,14 @@ Codex Cloud veya VS Code zorunlu değildir. Geliştirme kuralları ve beceriler 
 - Yerel veritabanı, veri kopyaları, anahtarlar ve hesap bilgileri Git dışında tutulur.
 - Mevcut GitHub Actions yedekleme akışı korunur.
 
+## Tarif görselleri
+
+Tarif düzenleyicide **Gemini ile görsel üret** düğmesi, oturum açan kullanıcının yeni veya düzenleme yetkisi olan tarifinde kare bir önizleme oluşturur. Sadece tarif adı ve malzeme adları gönderilir. Tarif kaydedilene kadar mevcut fotoğraf değişmez. Kullanıcı fotoğrafları galerideki 15 hazır görselden önceliklidir.
+
+Worker mevcut `GEMINI_API_KEY` gizli anahtarını kullanır. Anahtarın görsel modeline erişimi ve yeterli kotası olmalıdır. Varsayılan model `gemini-2.5-flash-image`. Başka bir uyumlu modeli Worker üzerindeki `GEMINI_IMAGE_MODEL` değişkeniyle seçebilirsin. Yerel önizleme aynı ortam değişkenlerini kullanır. Anahtarları Git'e ekleme.
+
+Her üretim talebi ücretli olabilir. Kullanıcı başına 10 dakikada 3, site genelinde UTC gününde 20 istek sınırı vardır. Sağlayıcıya giden başarısız istekler de sınıra dahildir. Metin düzenleme ve tarif açma görsel üretimini tetiklemez. Otomatik testler gerçek Google çağrısı yapmaz.
+
 ## Canlı yayın
 
 GitHub'a kod göndermek veya test çalıştırmak canlı yayını tetiklemez. Yalnızca açık yayın talebiyle [yayın becerisindeki](.agents/skills/food-list-yayin/SKILL.md) test, yedekleme ve doğrulama adımları uygulanır.

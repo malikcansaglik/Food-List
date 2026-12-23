@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, mkdirSync, existsSync } from "node:fs";
 import { localDatabase } from "./cloud/local-db.mjs";
 import worker from "./cloud/public-worker.mjs";
 import { maxBytes, pagePath, backfillAuthors } from "./cloud/public-api.mjs";
@@ -45,7 +45,6 @@ db.exec(readFileSync("cloud/005-recipes.sql", "utf8"));
 const host = "127.0.0.1:4388";
 const origin = "http://" + host;
 const files = {
-  "/media/dishes.webp": ["assets/media/dishes.webp", "image/webp"],
   "/media/ramen.jpg": ["assets/media/ramen.jpg", "image/jpeg"],
   "/media/ramen.mp4": ["assets/media/ramen.mp4", "video/mp4"],
   "/": ["index.html", "text/html"],
@@ -57,10 +56,9 @@ const files = {
   "/account.js": ["account.js", "text/javascript"],
   "/app.js": ["app.js", "text/javascript"],
 };
-for (const family of ["fraunces", "manrope", "inter"]) {
-  for (const subset of ["latin", "latin-ext"]) {
-    const path = "/fonts/" + family + "-" + subset + "-wght-normal.woff2";
-    files[path] = ["assets" + path, "font/woff2"];
+for (const [dir, ext, mime] of [["fonts","woff2","font/woff2"], ["media","webp","image/webp"]]) {
+  for (const name of readdirSync("assets/" + dir)) {
+    if (name.endsWith("." + ext)) files["/" + dir + "/" + name] = ["assets/" + dir + "/" + name, mime];
   }
 }
 createServer(async (req, res) => {
@@ -104,7 +102,8 @@ createServer(async (req, res) => {
         headers: req.headers,
         body: Buffer.concat(chunks),
       }),
-      { DB, GEMINI_API_KEY: process.env.GEMINI_API_KEY, ADMIN_SETUP_CODE: process.env.ADMIN_SETUP_CODE },
+      { DB, GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        GEMINI_IMAGE_MODEL: process.env.GEMINI_IMAGE_MODEL, ADMIN_SETUP_CODE: process.env.ADMIN_SETUP_CODE },
     );
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(await response.text());

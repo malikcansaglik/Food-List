@@ -93,7 +93,8 @@ function d1Snapshot() {
 async function checkLiveFiles() {
   const files = [
     "app.js", "style.css", "nutrition.js", "recipe-tools.js", "recipe-editor.js",
-    "food.js", "account.js", "index.html", "assets/media/dishes.webp",
+    "food.js", "account.js", "index.html",
+    ...readdirSync("assets/media").filter(name => name.endsWith(".webp")).map(name => "assets/media/" + name),
     ...readdirSync("assets/fonts").filter(name => name.endsWith(".woff2")).map(name => "assets/fonts/" + name),
   ];
   for (const file of files) {

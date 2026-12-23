@@ -89,7 +89,11 @@ function portionPanel(plan) {
     <input aria-label="Kişi sayısı" type="number" required id="people" min="1" step="1" value="${plan.count}">
     <button type="button" id="more" aria-label="Porsiyonu artır">+</button>
   </div>
-  <small class="muted">Orijinal tarif ${plan.base} kişilik. Ev ölçüleri yaklaşıktır. Değişiklikler yalnızca sana görünür.</small>
+  ${plan.profile ? '<button class="plain" type="button" id="toggleMeasures">Gramları göster</button>' : ""}`;
+}
+
+function portionSettings(plan) {
+  return `<small class="muted">Orijinal tarif ${plan.base} kişilik. Ev ölçüleri yaklaşıktır. Değişiklikler yalnızca sana görünür.</small>
   <div class="portionButtons">
     ${viewer ? '<button type="button" id="savePortions">Ölçülerimi kaydet</button>' : ""}
     <button type="button" id="defaultPortions" class="plain">Tek kişiliğe dön</button>
@@ -118,8 +122,9 @@ function bindPortions(recipe, plan, displayRows) {
   const syncNutrition = plan.profile && bindNutrition(plan, change);
   const directions = box.querySelectorAll(".directions li span");
   let lastCount;
-  function refresh() {
-    if (lastCount != null && plan.saved) {
+  let showGrams = false;
+  function refresh(viewOnly = false) {
+    if (!viewOnly && lastCount != null && plan.saved) {
       plan.saved = false;
       $("portionStatus").textContent = "Yeni ölçüler henüz kaydedilmedi.";
     }
@@ -147,6 +152,10 @@ function bindPortions(recipe, plan, displayRows) {
     displayRows.forEach(({name, quantity, unit, index, grouped, shared, source}, i) => {
       if (lastCount !== plan.count && /\d|yarım/i.test(name)) labels[i].previousElementSibling.textContent = displayCase(adjustText(name));
       const item = index == null ? null : items[index];
+      if (showGrams && item && !shared) {
+        labels[i].textContent = portionFormat.format(item[1]) + " g";
+        return;
+      }
       // A curated row uses the same weight for display and nutrition.
       const custom = item && (grouped || !quantity || plan.grams.has(index) ||
         (sourceRows?.[source] != null && foodWeights[item[0]]));
@@ -175,6 +184,11 @@ function bindPortions(recipe, plan, displayRows) {
     $("adjusted").hidden = !plan.grams.size;
     const totals = calculateNutrition(items);
     syncNutrition(totals);
+    const [kcal, ...macros] = totals.sums.map(value => value / plan.count);
+    $("servingSummary").innerHTML = `<div><h3>Besin değerleri</h3><b>≈ ${totalFormat.format(kcal)} kcal</b></div>
+      <small>1 porsiyon için tahmini${plan.profile.missing?.length ? " · kısmi hesap" : ""}</small>
+      <dl>${["Protein", "Yağ", "Karbonhidrat"].map((label, i) =>
+        `<div><dt>${label}</dt><dd>${energyFormat.format(macros[i])} g</dd></div>`).join("")}</dl>`;
     $("energyTotal").textContent = "≈ " + totalFormat.format(totals.sums[0]) + (plan.profile.missing?.length ? " kcal · kısmi hesap" : " kcal · toplam");
   }
   function change(n) {
@@ -196,6 +210,11 @@ function bindPortions(recipe, plan, displayRows) {
   $("less").onclick = () => change(plan.count - 1);
   $("more").onclick = () => change(plan.count + 1);
   if (plan.profile) {
+    $("toggleMeasures").onclick = event => {
+      showGrams = !showGrams;
+      event.currentTarget.textContent = showGrams ? "Ev ölçülerini göster" : "Gramları göster";
+      refresh(true);
+    };
     weights.forEach((input, i) => {
       input.onchange = () => {
         if (input.validity.valid) plan.grams.set(i, input.valueAsNumber / plan.count);
@@ -211,16 +230,17 @@ function ingredientList(recipe, plan, rows) {
   return `<section class="prep">
     <div class="prepHead"><h3>Malzemeler</h3>
       <span role="status" id="prepCount"></span></div>
-    ${portionPanel(plan)}
+    <div class="measureBar">${portionPanel(plan)}</div>
     ${incompleteNote(recipe)}
     <details id="exactMeasures" hidden><summary>Diğer ölçüler</summary><ul></ul></details>
-    ${plan.profile ? '<p id="energyTotal" role="status"></p><small id="adjusted" hidden>Özel ölçülerin etkin.</small>' : ""}
     <div class="prepTrack"><i id="prepBar"></i></div>
     <div class="prepHint"><small class="muted">Hazırladığın malzemeleri işaretle.</small>
       <button type="button" class="plain" id="resetPrep">Sıfırla</button></div>
     <div class="prepItems">${rows.map(({name}) =>
       `<label><input type="checkbox"><span>${esc(displayCase(name))}</span>
       <strong></strong></label>`).join("")}</div>
+    ${plan.profile ? '<p id="energyTotal" role="status"></p><small id="adjusted" hidden>Özel ölçülerin etkin.</small>' : ""}
+    ${portionSettings(plan)}
     </section>`;
 }
 
